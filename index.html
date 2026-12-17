@@ -3,20 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a1020" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Titip Mainan">
+<meta name="apple-mobile-web-app-title" content="rencengan">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<style>:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
-<title>Buku Titip Mainan</title>
+<style>:root{color-scheme:light dark;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
+<title>rencengan</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --bg: #ffffff;
   --surface: #ffffff;
   --surface-2: #fff4d4;
@@ -51,7 +53,43 @@
   --shadow: 0 8px 30px rgba(60, 40, 120, 0.22);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
 }
-/* Tampilan sengaja dikunci ke mode terang (latar putih), tidak mengikuti mode gelap perangkat. */
+/* Mode gelap otomatis: mengikuti pengaturan tampilan HP (Terang atau Gelap). Hanya variabel warna yang berganti. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a1020;
+    --surface: #111a30;
+    --surface-2: #1a2542;
+    --ink: #eef1fa;
+    --ink-2: #b9c1d9;
+    --muted: #8e98b5;
+    --line: #243052;
+    --axis: #3a4670;
+    --field: #6c79a3;
+    --border: rgba(170, 190, 255, 0.18);
+    --accent: #86adff;
+    --accent-soft: #1d2d5c;
+    --btn: #3369f2;
+    --btn-ink: #ffffff;
+    --hero-1: #1c46c4;
+    --hero-2: #5a34c4;
+    --s1: #5b9bff;
+    --s2: #ff8f4a;
+    --s3: #f2b63d;
+    --s4: #3cc7d6;
+    --good-ink: #62e08a;
+    --good-bg: rgba(60, 220, 110, 0.16);
+    --good-dot: #2fd35f;
+    --bad-ink: #ff9a9a;
+    --bad-bg: rgba(255, 90, 100, 0.18);
+    --warn-ink: #ffcf66;
+    --warn-bg: rgba(255, 196, 0, 0.18);
+    --warn-dot: #ffb400;
+    --scrim: rgba(0, 0, 0, 0.62);
+    --shadow: 0 8px 30px rgba(0, 0, 0, 0.55);
+  }
+  .card { box-shadow: none; }
+  .brand .logo { box-shadow: 0 0 0 1px rgba(170, 190, 255, 0.22); }
+}
 
 * { box-sizing: border-box; }
 html { background: var(--bg); }
@@ -79,8 +117,9 @@ h1, h2, h3, p { margin: 0; }
 /* ---- Kepala ---- */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.brand svg { flex: none; width: 42px; height: 42px; padding: 5px; border-radius: 13px; background: var(--sun); color: var(--sun-ink); box-shadow: 0 3px 0 rgba(27, 26, 46, 0.14); }
-.brand-name { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.15; }
+.brand .logo { flex: none; display: block; width: 42px; height: 42px; border-radius: 23%; box-shadow: 0 3px 0 rgba(27, 26, 46, 0.14); }
+.brand .wordmark { display: block; height: 17px; width: auto; fill: var(--ink); }
+.brand-name { line-height: 1; margin-bottom: 4px; }
 .brand-sub { font-size: 12.5px; color: var(--ink-2); }
 .sync { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
 .sync i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
@@ -409,17 +448,10 @@ button.bcard:hover { background: var(--surface-2); }
 <div class="app" id="app">
   <header class="top">
     <div class="brand">
-      <svg viewBox="0 -3 32 32" width="32" height="32" aria-hidden="true">
-        <path d="M3 6 Q16 12 29 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-        <path d="M6.9 7.5v3M12.9 8.8v3.2M19.1 8.8v3.2M25.1 7.5v3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-        <circle cx="6.9" cy="13.5" r="3" fill="var(--s1)"/>
-        <rect x="9.9" y="12" width="6" height="6" rx="1.4" fill="var(--s2)"/>
-        <circle cx="19.1" cy="15" r="3" fill="var(--good-dot)"/>
-        <path d="M22.2 10.5h5.8l-2.9 5.8z" fill="currentColor"/>
-      </svg>
+      <svg class="logo" viewBox="0 0 400 400" width="42" height="42" role="img" aria-label="Logo rencengan"><rect width="400" height="400" rx="92" fill="#0B1F4D"/><g transform="translate(200,194) scale(0.88) translate(-158.38,-94)"><defs><linearGradient id="gbrand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD36E"/><stop offset="1" stop-color="#E7A526"/></linearGradient></defs><circle cx="182.75" cy="102" r="18.72" fill="url(#gbrand)"/><path d="M0 150 L0 0 L92 150 L92 0" fill="none" stroke="#FFF6E3" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/><path d="M128.75 150 L182.75 0 L236.75 150" fill="none" stroke="#FFF6E3" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/><path d="M220.75 0 L268.75 75 L316.75 0 M268.75 75 L268.75 150" fill="none" stroke="#FFF6E3" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/><path d="M-2 182 Q158.38 212 318.75 182" fill="none" stroke="url(#gbrand)" stroke-width="8" stroke-linecap="round"/></g></svg>
       <div>
-        <div class="brand-name">Buku Titip Mainan</div>
-        <div class="brand-sub">Pembukuan rencengan di warung</div>
+        <div class="brand-name"><svg class="wordmark" viewBox="58 -501.2 4712.0 692.2" role="img" aria-label="rencengan"><path d="M136 9Q98 9 78 -11Q58 -31 58 -68V-423Q58 -460 77.5 -479.5Q97 -499 132 -499Q168 -499 187 -479.5Q206 -460 206 -423V-405Q220 -441 249 -464Q290 -497 355 -501Q380 -503 393.5 -488.5Q407 -474 408 -441Q410 -410 395.5 -392Q381 -374 347 -370L324 -368Q267 -363 239.5 -335Q212 -307 212 -254V-68Q212 -31 192.5 -11Q173 9 136 9ZM710 11Q623 11 560.5 -20.5Q498 -52 464.5 -109.5Q431 -167 431 -245Q431 -321 463 -378.5Q495 -436 552.5 -468.5Q610 -501 683 -501Q736 -501 779 -483.5Q822 -466 853 -433.5Q884 -401 900 -354.5Q916 -308 916 -251Q916 -232 904 -222.5Q892 -213 869 -213H574Q581 -165 608 -138Q643 -102 713 -102Q737 -102 768 -108Q799 -114 826 -127Q849 -138 867 -134.5Q885 -131 895 -118Q905 -105 906.5 -88Q908 -71 899 -54.5Q890 -38 869 -27Q835 -8 792.5 1.5Q750 11 710 11ZM574 -291H791Q789 -323 779 -346Q767 -373 744.5 -387Q722 -401 689 -401Q652 -401 626 -384Q600 -367 586 -335Q577 -315 574 -291ZM1065 9Q1028 9 1008.5 -11Q989 -31 989 -68V-423Q989 -460 1008.5 -479.5Q1028 -499 1063 -499Q1099 -499 1118 -479.5Q1137 -460 1137 -423V-419Q1159 -454 1195 -475Q1240 -501 1298 -501Q1357 -501 1395 -478.5Q1433 -456 1452 -410.5Q1471 -365 1471 -295V-68Q1471 -31 1451.5 -11Q1432 9 1395 9Q1359 9 1339.5 -11Q1320 -31 1320 -68V-288Q1320 -339 1301.5 -361.5Q1283 -384 1245 -384Q1197 -384 1168.5 -354Q1140 -324 1140 -274V-68Q1140 9 1065 9ZM1808 11Q1728 11 1668.5 -20.5Q1609 -52 1577 -110Q1545 -168 1545 -247Q1545 -306 1563 -353Q1581 -400 1615.5 -433Q1650 -466 1699 -483.5Q1748 -501 1808 -501Q1839 -501 1874 -493.5Q1909 -486 1943 -468Q1963 -459 1970.5 -442.5Q1978 -426 1976 -408.5Q1974 -391 1963.5 -377.5Q1953 -364 1937 -359.5Q1921 -355 1901 -365Q1882 -376 1861.5 -381Q1841 -386 1823 -386Q1793 -386 1770 -376.5Q1747 -367 1731.5 -349.5Q1716 -332 1707.5 -306Q1699 -280 1699 -246Q1699 -180 1731.5 -142.5Q1764 -105 1823 -105Q1841 -105 1861 -109.5Q1881 -114 1901 -125Q1921 -135 1937 -130Q1953 -125 1962.5 -111.5Q1972 -98 1973.5 -80.5Q1975 -63 1967.5 -46.5Q1960 -30 1941 -21Q1907 -4 1873 3.5Q1839 11 1808 11ZM2287 11Q2200 11 2137.5 -20.5Q2075 -52 2041.5 -109.5Q2008 -167 2008 -245Q2008 -321 2040 -378.5Q2072 -436 2129.5 -468.5Q2187 -501 2260 -501Q2313 -501 2356 -483.5Q2399 -466 2430 -433.5Q2461 -401 2477 -354.5Q2493 -308 2493 -251Q2493 -232 2481 -222.5Q2469 -213 2446 -213H2151Q2158 -165 2185 -138Q2220 -102 2290 -102Q2314 -102 2345 -108Q2376 -114 2403 -127Q2426 -138 2444 -134.5Q2462 -131 2472 -118Q2482 -105 2483.5 -88Q2485 -71 2476 -54.5Q2467 -38 2446 -27Q2412 -8 2369.5 1.5Q2327 11 2287 11ZM2151 -291H2368Q2366 -323 2356 -346Q2344 -373 2321.5 -387Q2299 -401 2266 -401Q2229 -401 2203 -384Q2177 -367 2163 -335Q2154 -315 2151 -291ZM2642 9Q2605 9 2585.5 -11Q2566 -31 2566 -68V-423Q2566 -460 2585.5 -479.5Q2605 -499 2640 -499Q2676 -499 2695 -479.5Q2714 -460 2714 -423V-419Q2736 -454 2772 -475Q2817 -501 2875 -501Q2934 -501 2972 -478.5Q3010 -456 3029 -410.5Q3048 -365 3048 -295V-68Q3048 -31 3028.5 -11Q3009 9 2972 9Q2936 9 2916.5 -11Q2897 -31 2897 -68V-288Q2897 -339 2878.5 -361.5Q2860 -384 2822 -384Q2774 -384 2745.5 -354Q2717 -324 2717 -274V-68Q2717 9 2642 9ZM3382 191Q3328 191 3278.5 182Q3229 173 3191 155Q3168 145 3158.5 129Q3149 113 3150.5 95Q3152 77 3162.5 63Q3173 49 3189 43.5Q3205 38 3223 46Q3267 66 3304.5 72Q3342 78 3369 78Q3433 78 3465 49Q3497 20 3497 -40V-95Q3480 -63 3444 -41Q3397 -12 3340 -12Q3274 -12 3225 -42.5Q3176 -73 3149 -128.5Q3122 -184 3122 -257Q3122 -312 3137.5 -357Q3153 -402 3181.5 -434Q3210 -466 3250.5 -483.5Q3291 -501 3340 -501Q3399 -501 3445 -473Q3478 -451 3495 -421V-423Q3495 -460 3514.5 -479.5Q3534 -499 3570 -499Q3606 -499 3625 -479.5Q3644 -460 3644 -423V-57Q3644 66 3576.5 128.5Q3509 191 3382 191ZM3385 -125Q3419 -125 3443.5 -141Q3468 -157 3482 -186.5Q3496 -216 3496 -257Q3496 -319 3465.5 -353.5Q3435 -388 3385 -388Q3351 -388 3326 -372.5Q3301 -357 3287.5 -327.5Q3274 -298 3274 -257Q3274 -195 3304 -160Q3334 -125 3385 -125ZM3912 11Q3858 11 3815 -10Q3772 -31 3748 -67Q3724 -103 3724 -148Q3724 -202 3752 -233.5Q3780 -265 3843 -278.5Q3906 -292 4010 -292H4046V-309Q4046 -353 4026 -371.5Q4006 -390 3958 -390Q3931 -390 3899.5 -383.5Q3868 -377 3830 -362Q3808 -352 3791 -357.5Q3774 -363 3765 -377.5Q3756 -392 3756 -409.5Q3756 -427 3766 -443.5Q3776 -460 3799 -468Q3846 -487 3887.5 -494Q3929 -501 3964 -501Q4041 -501 4090.5 -478.5Q4140 -456 4165 -409.5Q4190 -363 4190 -290V-68Q4190 -31 4172 -11Q4154 9 4120 9Q4086 9 4067.5 -11Q4049 -31 4049 -68V-73Q4042 -55 4031 -41Q4011 -16 3981 -2.5Q3951 11 3912 11ZM4046 -214H4011Q3960 -214 3928.5 -208.5Q3897 -203 3883.5 -190Q3870 -177 3870 -154Q3870 -126 3889.5 -108Q3909 -90 3946 -90Q3975 -90 3997.5 -103.5Q4020 -117 4033 -140.5Q4046 -164 4046 -194ZM4364 9Q4327 9 4307.5 -11Q4288 -31 4288 -68V-423Q4288 -460 4307.5 -479.5Q4327 -499 4362 -499Q4398 -499 4417 -479.5Q4436 -460 4436 -423V-419Q4458 -454 4494 -475Q4539 -501 4597 -501Q4656 -501 4694 -478.5Q4732 -456 4751 -410.5Q4770 -365 4770 -295V-68Q4770 -31 4750.5 -11Q4731 9 4694 9Q4658 9 4638.5 -11Q4619 -31 4619 -68V-288Q4619 -339 4600.5 -361.5Q4582 -384 4544 -384Q4496 -384 4467.5 -354Q4439 -324 4439 -274V-68Q4439 9 4364 9Z"/></svg></div>
+        <div class="brand-sub">Buku titip mainan di warung</div>
       </div>
     </div>
     <div class="sync" id="sync" role="status"><i></i><span>Memuat</span></div>
@@ -438,7 +470,7 @@ button.bcard:hover { background: var(--surface-2); }
    - Kalau dihubungkan ke Google Sheet, setiap perubahan dikirim lewat antrean dan perubahan HP lain diambil tiap beberapa detik. */
 (function () {
   'use strict';
-  var APP_VERSI = 'v7'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
+  var APP_VERSI = 'v8'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
   var KEY = 'bukutitip.data.v1';
   var KEY_TERAKHIR = 'bukutitip.cadangan.terakhir';
   var KEY_CFG = 'bukutitip.sync.cfg';
@@ -1005,7 +1037,7 @@ button.bcard:hover { background: var(--surface-2); }
       var fr = new FileReader();
       fr.onload = function () {
         var data = parseBackup(String(fr.result || ''));
-        if (!data) { toast('Berkas ini bukan cadangan Buku Titip Mainan.'); return; }
+        if (!data) { toast('Berkas ini bukan cadangan rencengan.'); return; }
         pending2 = data;
         var c = counts(data);
         confirmBox.style.display = '';
@@ -3164,7 +3196,7 @@ function sheetsFor(s, r) {
   var m = S.model;
   var label = rangeLabel(S.periode, r[0], r[1], m.firstDate);
   var ringkas = [
-    ['Laporan Buku Titip Mainan'],
+    ['Laporan rencengan'],
     ['Periode', label],
     ['Dibuat', fmtDate(S.today)],
     ['Catatan', 'Penjualan dihitung pada tanggal rencengan diambil dari warung'],
