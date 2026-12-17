@@ -438,7 +438,7 @@ button.bcard:hover { background: var(--surface-2); }
    - Kalau dihubungkan ke Google Sheet, setiap perubahan dikirim lewat antrean dan perubahan HP lain diambil tiap beberapa detik. */
 (function () {
   'use strict';
-  var APP_VERSI = 'v6'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
+  var APP_VERSI = 'v7'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
   var KEY = 'bukutitip.data.v1';
   var KEY_TERAKHIR = 'bukutitip.cadangan.terakhir';
   var KEY_CFG = 'bukutitip.sync.cfg';
@@ -1254,7 +1254,16 @@ function axisLabel(v, compact) {
    asal tiap mainan tercatat di titipan.alokasi = [{b: idBatch, pcs: jumlah}].
    Saat diambil, sisa mainan kembali ke lapis asalnya dengan HPP yang sama. Laba dicatat saat rencengan diambil.
    Titipan lama (hanya punya "batch") dibaca sebagai satu lapis, jadi angka lama tidak berubah. */
-var ISI = 50; // jumlah mainan dalam satu rencengan
+var ISI = 50; // isi bawaan satu rencengan (jumlah mainan); titipan lama tanpa catatan isi dibaca sebagai ini
+/* v7: isi rencengan bisa dipilih per penitipan. Satu penitipan = satu ukuran (semua isi 50 atau semua isi 40).
+   Ukuran disimpan di titipan.isi; jumlah mainan (titipan.pcs) tetap sumber hitungan stok, laba, dan HPP,
+   jadi rumus keuangan tidak berubah. */
+var ISI_OPSI = [50, 40]; // ukuran yang bisa dipilih, yang terbesar dulu
+var ISI_MIN = Math.min.apply(null, ISI_OPSI); // stok gudang minimal segini supaya bisa menitip satu rencengan
+function bacaIsi(t) {
+  var v = Math.round(num(t && t.isi));
+  return ISI_OPSI.indexOf(v) >= 0 ? v : ISI;
+}
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function idStr(x) { return String(x === undefined || x === null ? '' : x); }
@@ -1367,7 +1376,7 @@ function buildModel(data, today) {
     var b = {
       id: h.id, raw: h, tanggal: h.tanggal, kelas: Number(h.kelas), belanja: num(h.belanja), bahan: num(h.bahan),
       pcs: pcs, total: total, perPcs: pcs > 0 ? total / pcs : 0, catatan: h.catatan || '',
-      nomor: 0, label: '', rencTotal: Math.floor(pcs / ISI), kelipatan: pcs > 0 && pcs % ISI === 0,
+      nomor: 0, label: '',
       titipan: [], dititip: 0, donePcs: 0, kembali: 0, rusak: 0, terjual: 0, diWarung: 0,
       omzet: 0, bagian: 0, hppT: 0, rugi: 0, setoran: 0
     };
@@ -1392,7 +1401,8 @@ function buildModel(data, today) {
   /* ---- Penitipan ---- */
   var all = titip.map(function (t) {
     var renc = Math.max(0, Math.round(num(t.rencengan)));
-    var pcs = num(t.pcs) > 0 ? Math.round(num(t.pcs)) : renc * ISI;
+    var isi = bacaIsi(t);
+    var pcs = num(t.pcs) > 0 ? Math.round(num(t.pcs)) : renc * isi;
     var al = bacaAlokasi(t, pcs);
     var b0 = bMap[al[0].b] || null;
     var kelas = b0 ? b0.kelas : (Number(t.kelas) === 5000 ? 5000 : 3000);
@@ -1425,7 +1435,7 @@ function buildModel(data, today) {
       warungId: t.warung, warungNama: (w || {}).nama || '(warung dihapus)',
       batchId: al[0].b, batch: b1, batchLabel: labelLapis(lapis, kelas), kelas: kelas,
       alokasi: al, lapis: lapis, campur: lapis.length > 1,
-      rencengan: renc, pcs: pcs, tanggalTitip: t.tanggalTitip, tanggalAmbil: done ? t.tanggalAmbil : '',
+      rencengan: renc, isi: isi, pcs: pcs, tanggalTitip: t.tanggalTitip, tanggalAmbil: done ? t.tanggalAmbil : '',
       tanggal: done ? t.tanggalAmbil : t.tanggalTitip,
       hari: Math.max(0, daysBetween(t.tanggalTitip, endDate)),
       sisa: sisa, rusak: rusak, terjual: terjual, omzet: omzet, bagian: bagian, pend: pend,
@@ -1460,7 +1470,7 @@ function buildModel(data, today) {
     b.piutang = b.pend - b.setoran;
     b.gudang = b.pcs - b.dititip + b.kembali;
     b.over = b.gudang < 0;
-    b.rencSiap = Math.floor(Math.max(0, b.gudang) / ISI);
+    b.rencSiap = Math.floor(Math.max(0, b.gudang) / ISI_MIN);
     b.modalStok = Math.round((Math.max(0, b.gudang) + b.diWarung) * b.perPcs);
     b.laku = b.donePcs > 0 ? b.terjual / b.donePcs : 0;
     b.bagianPcs = b.terjual > 0 ? b.bagian / b.terjual : (feeRef[b.kelas] || 0);
@@ -1514,7 +1524,10 @@ function buildModel(data, today) {
   KELAS.forEach(function (k) {
     var pcsK = 0;
     batches.forEach(function (b) { if (b.kelas === k) pcsK += Math.max(0, b.gudang); });
-    stok[k] = { pcs: pcsK, renc: Math.floor(pcsK / ISI), sisaPcs: pcsK % ISI };
+    // per[isi] = berapa rencengan berisi `isi` mainan yang cukup dari stok gudang kelas ini (tiap ukuran dihitung sendiri-sendiri, bukan dijumlah)
+    var per = {};
+    ISI_OPSI.forEach(function (o) { per[o] = Math.floor(pcsK / o); });
+    stok[k] = { pcs: pcsK, per: per, siap: pcsK >= ISI_MIN };
   });
   var piutang = 0;
   pickups.forEach(function (p) { piutang += p.pend - p.setoran; });
@@ -1546,9 +1559,20 @@ function batchSiap(model) {
   });
 }
 
-/* Kelas harga yang stok gudangnya cukup untuk sedikitnya satu rencengan (gabungan semua belanja kelas itu) */
+/* Kelas harga yang stok gudangnya cukup untuk sedikitnya satu rencengan berisi paling sedikit (gabungan semua belanja kelas itu) */
 function kelasSiap(model) {
-  return KELAS.filter(function (k) { return model.stok[k] && model.stok[k].renc >= 1; });
+  return KELAS.filter(function (k) { return model.stok[k] && model.stok[k].siap; });
+}
+
+/* Teks isi rencengan: "2 rencengan" untuk isi bawaan (50), "2 rencengan isi 40" untuk ukuran lain */
+function rencLabel(o) {
+  return o.rencengan + ' rencengan' + (o.isi && o.isi !== ISI ? ' isi ' + o.isi : '');
+}
+/* Teks kecukupan stok dari per = {isi: jumlah rencengan}, misalnya "cukup untuk 3 rencengan isi 50 atau 4 isi 40" */
+function cukupTeks(per) {
+  var ada = ISI_OPSI.filter(function (o) { return per[o] > 0; });
+  if (!ada.length) return 'belum cukup satu rencengan';
+  return 'cukup untuk ' + ada.map(function (o, i) { return per[o] + (i ? '' : ' rencengan') + ' isi ' + o; }).join(' atau ');
 }
 
 /* Urutan pemakaian stok: belanja tertua dulu */
@@ -1695,7 +1719,8 @@ function buildBridge(s, opt) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    KELAS: KELAS, ISI: ISI, buildModel: buildModel, batchSiap: batchSiap, kelasSiap: kelasSiap, alokasiFIFO: alokasiFIFO, lepasDari: lepasDari,
+    KELAS: KELAS, ISI: ISI, ISI_OPSI: ISI_OPSI, ISI_MIN: ISI_MIN, bacaIsi: bacaIsi, rencLabel: rencLabel, cukupTeks: cukupTeks,
+    buildModel: buildModel, batchSiap: batchSiap, kelasSiap: kelasSiap, alokasiFIFO: alokasiFIFO, lepasDari: lepasDari,
     hitungAmbil: hitungAmbil, stokMinusBaru: stokMinusBaru, bagiBulat: bagiBulat, bacaAlokasi: bacaAlokasi, urutFIFO: urutFIFO, summarize: summarize, buildSeries: buildSeries, buildBridge: buildBridge,
     periodRange: periodRange, warungFee: warungFee, feeFor: feeFor, niceScale: niceScale, axisLabel: axisLabel, rp: rp, weekStart: weekStart,
     addDays: addDays, addMonths: addMonths, monthEnd: monthEnd, fmtPct: fmtPct, relDays: relDays, fmtDate: fmtDate, rangeLabel: rangeLabel,
@@ -1943,11 +1968,13 @@ function berandaTiles(s) {
   var nBelum = Object.keys(m.wStats).filter(function (id) { return m.wStats[id].piutang > 0; }).length;
   var stokPcs = m.stokW3 + m.stokW5;
   var gdPcs = m.gudang3 + m.gudang5;
-  var siap = KELAS.reduce(function (a, k) { return a + (m.stok[k] ? m.stok[k].renc : 0); }, 0);
+  var siapPer = {};
+  ISI_OPSI.forEach(function (o) { siapPer[o] = KELAS.reduce(function (a, k) { return a + (m.stok[k] ? m.stok[k].per[o] : 0); }, 0); });
+  var siapTeks = cukupTeks(siapPer);
   wrap.appendChild(h('div', { class: 'tiles' },
     tile('Belum disetor warung', rp(m.piutang), nBelum > 0 ? nBelum + ' warung belum lunas' : 'Semua sudah lunas'),
     tile('Rencengan di warung', fmtNum(m.rencW), fmtNum(stokPcs) + ' pcs · nilai jual ' + rp(m.stokW3 * 3000 + m.stokW5 * 5000)),
-    tile('Stok gudang', fmtNum(gdPcs) + ' pcs', siap > 0 ? 'Cukup untuk ' + siap + ' rencengan' : 'Belum cukup satu rencengan'),
+    tile('Stok gudang', fmtNum(gdPcs) + ' pcs', siapTeks.charAt(0).toUpperCase() + siapTeks.slice(1)),
     tile('Modal tertahan', rp(m.modalStok), 'Di stok gudang dan warung')));
   wrap.appendChild(h('p', { class: 'note' },
     'Rencengan yang masih di warung belum dihitung sebagai penjualan. Penjualan dan laba baru tercatat saat rencengan diambil.'));
@@ -2101,7 +2128,7 @@ function warungBaris(w, muted) {
     : a ? (lama ? pill('warn', '!', 'Sudah ' + a.hari + ' hari') : pill('info', '●', 'Ada rencengan'))
     : pill('flat', '○', 'Kosong');
   var line1 = a
-    ? st.renc + ' rencengan di warung · ' + (st.aktifList.length > 1 ? 'lebih dari satu batch' : a.batchLabel)
+    ? (st.aktifList.length > 1 ? st.renc + ' rencengan' : rencLabel(a)) + ' di warung · ' + (st.aktifList.length > 1 ? 'lebih dari satu batch' : a.batchLabel)
     : (st.last ? 'Rencengan terakhir diambil ' + relDays(st.last, S.today) : 'Belum pernah menitip');
   var main = h('div', { class: 'row-main' },
     h('div', { class: 'row-t' }, w.nama, ' ', badge),
@@ -2189,8 +2216,9 @@ function stockBar(b) {
   return [bar, leg];
 }
 function rencText(b) {
-  var n = Math.round(b.pcs / ISI * 10) / 10;
-  return (b.kelipatan ? '' : '≈ ') + String(n).replace('.', ',') + ' rencengan';
+  return 'setara ' + ISI_OPSI.map(function (o, i) {
+    return String(Math.round(b.pcs / o * 10) / 10).replace('.', ',') + (i ? '' : ' rencengan') + ' isi ' + o;
+  }).join(' atau ');
 }
 function batchCard(b, tap) {
   var tag = h('span', { class: 'tag ' + (b.kelas === 3000 ? 'k3' : 'k5') }, 'Rp' + fmtNum(b.kelas));
@@ -2663,7 +2691,7 @@ function warungKartu(w) {
   if (w.alamat) el.appendChild(h('div', { class: 'wc-s clamp1', title: w.alamat }, w.alamat));
   if (w.catatan) el.appendChild(h('div', { class: 'wc-s clamp2', title: w.catatan }, 'Catatan: ' + w.catatan));
   el.appendChild(h('div', { class: 'wc-s' }, a
-    ? st.renc + ' rencengan · sejak ' + fmtDay(a.tanggalTitip) + (a.hari > 0 ? ' (' + a.hari + ' hari)' : ' (hari ini)')
+    ? (st.aktifList.length > 1 ? st.renc + ' rencengan' : rencLabel(a)) + ' · sejak ' + fmtDay(a.tanggalTitip) + (a.hari > 0 ? ' (' + a.hari + ' hari)' : ' (hari ini)')
     : (st.last ? 'Terakhir diambil ' + relDays(st.last, S.today) : 'Belum pernah menitip')));
   el.appendChild(h('div', { class: 'wc-s' }, 'Bagian warung ' + feeShort(w), st.piutang > 0 ? ' · ' : null, st.piutang > 0 ? h('b', { style: 'color:var(--ink)' }, 'Belum setor ' + rp(st.piutang)) : null));
   if (canW()) {
@@ -2788,7 +2816,7 @@ function viewKunjungan() {
       box.appendChild(alertBox('', '!', [h('b', null, 'Belum ada belanja. '), 'Catat belanja dulu di menu Belanja. Mainan dari tiap belanja menjadi stok yang bisa dititipkan. ',
         h('button', { type: 'button', class: 'btn ghost sm', onclick: function () { openHpp(); } }, 'Catat belanja')]));
     } else if (!siap.length) {
-      box.appendChild(alertBox('', '!', [h('b', null, 'Stok gudang kurang dari satu rencengan. '), 'Gabungan semua belanja belum sampai 50 mainan. Catat belanja baru supaya bisa menitip lagi. ',
+      box.appendChild(alertBox('', '!', [h('b', null, 'Stok gudang kurang dari satu rencengan. '), 'Gabungan semua belanja belum sampai ' + ISI_MIN + ' mainan (isi rencengan paling sedikit). Catat belanja baru supaya bisa menitip lagi. ',
         h('button', { type: 'button', class: 'btn ghost sm', onclick: function () { openHpp(); } }, 'Catat belanja')]));
     }
   }
@@ -2805,7 +2833,7 @@ function viewKunjungan() {
       var lama = a.hari > 7;
       var main = h('div', { class: 'row-main' },
         h('div', { class: 'row-t' }, a.warungNama, ' ', lama ? pill('warn', '!', 'Sudah ' + a.hari + ' hari') : null),
-        h('div', { class: 'row-s' }, a.rencengan + ' rencengan · ' + a.batchLabel),
+        h('div', { class: 'row-s' }, rencLabel(a) + ' · ' + a.batchLabel),
         h('div', { class: 'row-s' }, 'Dititip ' + fmtDate(a.tanggalTitip) + (a.hari > 0 ? ' (' + a.hari + ' hari lalu)' : ' (hari ini)')),
         jejakBaris('titipan', a.id));
       var right = h('div', { class: 'row-r' }, h('b', null, fmtNum(a.pcs) + ' pcs'), h('small', null, 'nilai jual ' + rp(a.potensi)));
@@ -2838,7 +2866,7 @@ function viewKunjungan() {
       tampilR += 1;
       var main = h('div', { class: 'row-main' },
         h('div', { class: 'row-t' }, fmtDay(v.tanggal) + ' · ' + v.warungNama),
-        h('div', { class: 'row-s' }, v.rencengan + ' rencengan · ' + v.batchLabel + ' ', v.noHpp ? pill('warn', '!', 'HPP belum ada') : null),
+        h('div', { class: 'row-s' }, rencLabel(v) + ' · ' + v.batchLabel + ' ', v.noHpp ? pill('warn', '!', 'HPP belum ada') : null),
         h('div', { class: 'row-s' }, 'Terjual ' + v.terjual + ' dari ' + v.pcs + ' pcs · omzet ' + rp(v.omzet) + ' · laba kotor ' + rp(v.labaKotor)),
         jejakBaris('titipan', v.id));
       var right = h('div', { class: 'row-r' }, h('b', null, rp(v.setoran)),
@@ -2867,7 +2895,7 @@ function viewBelanja() {
     tile('Total belanja', rp(totalBelanja), m.batches.length + ' batch'),
     tile('Stok gudang', fmtNum(m.gudang3 + m.gudang5) + ' pcs', 'Di warung ' + fmtNum(m.stokW3 + m.stokW5) + ' pcs')));
   box.appendChild(h('p', { class: 'note' },
-    'Tiap belanja menjadi satu batch dengan HPP sendiri yang tetap dan tercatat. Saat menitip, mainan diambil dari batch tertua dulu, dan satu rencengan boleh berisi dua batch. Mainan yang tidak laku kembali ke batch asalnya dengan HPP yang sama. Jumlah mainan tiap belanja tidak harus kelipatan 50.'));
+    'Tiap belanja menjadi satu batch dengan HPP sendiri yang tetap dan tercatat. Saat menitip, mainan diambil dari batch tertua dulu, dan satu rencengan boleh berisi dua batch. Mainan yang tidak laku kembali ke batch asalnya dengan HPP yang sama. Isi satu rencengan bisa 50 atau 40 mainan, dipilih saat menitip. Jumlah mainan tiap belanja tidak harus kelipatan 50 atau 40.'));
   if (!m.batches.length) {
     box.appendChild(emptyBox('Belum ada batch', 'Catat belanja mainan dan bahan produksi. Setiap belanja otomatis menjadi batch baru dengan HPP sendiri, misalnya Rp3.000 · Batch 1.'));
     return box;
@@ -2961,7 +2989,7 @@ function openBatch(id) {
   }, function (foot, api) {
     if (canW()) foot.appendChild(h('button', { type: 'button', class: 'btn', 'aria-label': 'Ubah belanja batch ini', onclick: function () { openHpp({ edit: b }); } }, 'Ubah'));
     foot.appendChild(h('button', { type: 'button', class: 'btn', onclick: api.close }, 'Tutup'));
-    if (canW() && m.stok[b.kelas] && m.stok[b.kelas].renc > 0) foot.appendChild(h('button', { type: 'button', class: 'btn primary', 'aria-label': 'Titip rencengan Rp' + fmtNum(b.kelas), onclick: function () { openTitip({ kelas: b.kelas }); } }, 'Titip rencengan'));
+    if (canW() && m.stok[b.kelas] && m.stok[b.kelas].siap) foot.appendChild(h('button', { type: 'button', class: 'btn primary', 'aria-label': 'Titip rencengan Rp' + fmtNum(b.kelas), onclick: function () { openTitip({ kelas: b.kelas }); } }, 'Titip rencengan'));
   });
 }
 
@@ -3169,9 +3197,9 @@ function sheetsFor(s, r) {
   perWarung(s).forEach(function (o) { pw.push([o.nama, o.n, o.omzet, o.bagian, o.pend, o.labaKotor, o.setoran, o.pend - o.setoran]); });
   var pb = [['Batch', 'Jumlah pengambilan', 'Terjual (pcs)', 'Rusak atau hilang (pcs)', 'Omzet', 'Bagian warung', 'HPP terjual', 'Rusak atau hilang (Rp)', 'Laba kotor']];
   perBatch(s).forEach(function (o) { pb.push([o.label, o.n, o.terjual, o.rusak, o.omzet, o.bagian, o.hppT, o.rugi, o.labaKotor]); });
-  var kj = [['Tanggal ambil', 'Tanggal titip', 'Warung', 'Batch', 'Rencengan', 'Dititip (pcs)', 'Sisa kembali (pcs)', 'Rusak atau hilang (pcs)', 'Terjual (pcs)', 'Omzet', 'Bagian warung (Rp)', 'Pendapatan bersih', 'HPP per pcs', 'HPP terjual', 'Rusak atau hilang (Rp)', 'Laba kotor', 'Setoran diterima', 'Belum disetor', 'Catatan']];
+  var kj = [['Tanggal ambil', 'Tanggal titip', 'Warung', 'Batch', 'Rencengan', 'Isi per rencengan (pcs)', 'Dititip (pcs)', 'Sisa kembali (pcs)', 'Rusak atau hilang (pcs)', 'Terjual (pcs)', 'Omzet', 'Bagian warung (Rp)', 'Pendapatan bersih', 'HPP per pcs', 'HPP terjual', 'Rusak atau hilang (Rp)', 'Laba kotor', 'Setoran diterima', 'Belum disetor', 'Catatan']];
   s.pickups.slice().reverse().forEach(function (v) {
-    kj.push([v.tanggalAmbil, v.tanggalTitip, v.warungNama, v.batchLabel, v.rencengan, v.pcs, v.sisa, v.rusak, v.terjual, v.omzet, v.bagian, v.pend, Math.round(v.h), v.hppT, v.rugi, v.labaKotor, v.setoran, v.piutang, v.catatan]);
+    kj.push([v.tanggalAmbil, v.tanggalTitip, v.warungNama, v.batchLabel, v.rencengan, v.isi, v.pcs, v.sisa, v.rusak, v.terjual, v.omzet, v.bagian, v.pend, Math.round(v.h), v.hppT, v.rugi, v.labaKotor, v.setoran, v.piutang, v.catatan]);
   });
   var bl = [['Tanggal belanja', 'Batch', 'Kelas harga', 'Belanja mainan', 'Bahan produksi', 'Total belanja', 'Jumlah (pcs)', 'HPP per pcs', 'Dititip (pcs)', 'Kembali (pcs)', 'Terjual (pcs)', 'Rusak (pcs)', 'Di warung (pcs)', 'Stok gudang (pcs)', 'Laba kotor sampai sekarang', 'Catatan']];
   s.batches.slice().reverse().forEach(function (x) {
@@ -3183,7 +3211,7 @@ function sheetsFor(s, r) {
     { name: 'Ringkasan', rows: ringkas, widths: [34, 22] },
     { name: 'Per warung', rows: pw, widths: [26, 18, 14, 14, 18, 14, 16, 14] },
     { name: 'Per batch', rows: pb, widths: [24, 18, 14, 22, 14, 14, 14, 20, 14] },
-    { name: 'Pengambilan', rows: kj, widths: [13, 13, 24, 22, 11, 13, 17, 22, 13, 12, 18, 18, 12, 12, 20, 12, 16, 14, 30] },
+    { name: 'Pengambilan', rows: kj, widths: [13, 13, 24, 22, 11, 14, 13, 17, 22, 13, 12, 18, 18, 12, 12, 20, 12, 16, 14, 30] },
     { name: 'Belanja & Batch', rows: bl, widths: [14, 22, 12, 16, 16, 14, 12, 12, 13, 13, 13, 11, 14, 16, 24, 30] },
     { name: 'Biaya', rows: bi, widths: [12, 20, 36, 14] }
   ];
@@ -3501,7 +3529,7 @@ function guideSheet(title, text, actions) {
 /* Ringkasan stok gudang per kelas harga, misalnya "Rp3.000 195 pcs (3 rencengan)" */
 function stokTeks(m) {
   var p = KELAS.filter(function (k) { return m.stok[k] && m.stok[k].pcs > 0; }).map(function (k) {
-    return rp(k) + ' ' + fmtNum(m.stok[k].pcs) + ' pcs (' + m.stok[k].renc + ' rencengan)';
+    return rp(k) + ' ' + fmtNum(m.stok[k].pcs) + ' pcs (' + cukupTeks(m.stok[k].per) + ')';
   });
   return p.length ? p.join(' · ') : 'kosong';
 }
@@ -3516,7 +3544,7 @@ function offerTitip(warungId, intro) {
     if (siap.length) {
       body.appendChild(h('p', { class: 'note', style: 'font-size:15px' }, 'Mau langsung menitip rencengan baru di ', h('b', null, w.nama), '? Stok gudang: ', h('b', null, stokTeks(m)), '. Mainan diambil dari belanja tertua dulu.'));
     } else {
-      body.appendChild(h('p', { class: 'note', style: 'font-size:15px' }, 'Stok gudang sudah kurang dari satu rencengan (50 mainan). Catat belanja baru dulu sebelum menitip lagi di ', h('b', null, w.nama), '.'));
+      body.appendChild(h('p', { class: 'note', style: 'font-size:15px' }, 'Stok gudang sudah kurang dari satu rencengan (isi paling sedikit ' + ISI_MIN + ' mainan). Catat belanja baru dulu sebelum menitip lagi di ', h('b', null, w.nama), '.'));
     }
   }, function (foot, api) {
     foot.appendChild(h('button', { type: 'button', class: 'btn', onclick: api.close }, 'Nanti saja'));
@@ -3550,7 +3578,7 @@ function openTitip(opts) {
     guideSheet('Titip rencengan baru',
       kar ? 'Belum ada stok untuk dititip. Kabari pemilik atau admin supaya belanja dicatat dulu.'
         : !m.batches.length ? 'Belum ada belanja. Catat belanja dulu; mainan dari belanja itu menjadi stok yang bisa dititipkan.'
-        : 'Stok gudang (gabungan semua belanja) kurang dari satu rencengan, yaitu 50 mainan. Catat belanja baru supaya bisa menitip lagi.',
+        : 'Stok gudang (gabungan semua belanja) kurang dari satu rencengan, yaitu ' + ISI_MIN + ' mainan untuk isi paling sedikit. Catat belanja baru supaya bisa menitip lagi.',
       kar ? [] : [{ label: 'Catat belanja', primary: true, run: function () { openHpp(); } }]);
     return;
   }
@@ -3569,6 +3597,12 @@ function openTitip(opts) {
   }
 
   var kelas = edit ? edit.kelas : (opts.kelas && ks.indexOf(opts.kelas) >= 0 ? opts.kelas : ks[0]);
+  // Isi satu rencengan (50 atau 40 mainan). Awalnya ukuran terbesar yang masih cukup dari stok gudang kelas ini.
+  var isi = edit ? edit.isi : (ISI_OPSI.indexOf(opts.isi) >= 0 ? opts.isi : 0);
+  if (!isi) {
+    var pk = m.stok[kelas] ? m.stok[kelas].pcs : 0;
+    isi = ISI_OPSI.filter(function (o) { return pk >= o; })[0] || ISI;
+  }
   var f = {};
   f.tgl = h('input', { type: 'date', class: 'inp', value: edit ? edit.tanggalTitip : (opts.tgl || S.today), required: true });
   f.war = h('select', { class: 'inp' }, choices.map(function (w) { return h('option', { value: w.id }, w.nama); }));
@@ -3592,10 +3626,16 @@ function openTitip(opts) {
       kelasHost.appendChild(seg(ks.map(function (k) { return { key: k, label: 'Rp' + fmtNum(k) }; }), kelas, function (k) { kelas = k; drawKelas(); refresh(); }, 'Kelas harga jual'));
     }
   }
+  var isiHost = h('div');
+  function drawIsi() {
+    isiHost.textContent = '';
+    isiHost.appendChild(seg(ISI_OPSI.map(function (o) { return { key: o, label: 'Isi ' + o + ' pcs' }; }), isi, function (o) { isi = o; drawIsi(); refresh(); }, 'Isi satu rencengan'));
+  }
+  f.isiHint = h('span');
 
   /* Dari belanja mana mainan diambil: tertua dulu (FIFO). Titipan yang sedang diubah melepas stoknya sendiri dulu. */
   function calc() {
-    var renc = ni(f.renc), pcs = renc * ISI, tgl = isYMD(f.tgl.value) ? f.tgl.value : '';
+    var renc = ni(f.renc), pcs = renc * isi, tgl = isYMD(f.tgl.value) ? f.tgl.value : '';
     var lepas = edit && edit.kelas === kelas ? lepasDari(edit) : {};
     var r = alokasiFIFO(m, kelas, pcs, { tanggal: tgl, lepas: lepas });
     var al = r.alokasi, modal = r.modal, keep = false;
@@ -3609,7 +3649,7 @@ function openTitip(opts) {
       }
     }
     return {
-      renc: renc, pcs: pcs, tgl: tgl, al: al, modal: modal, keep: keep, tersedia: r.tersedia, max: Math.floor(r.tersedia / ISI),
+      renc: renc, pcs: pcs, tgl: tgl, al: al, modal: modal, keep: keep, tersedia: r.tersedia, max: Math.floor(r.tersedia / isi),
       jual: pcs * kelas, hppRata: pcs > 0 ? modal / pcs : 0, bad: renc < 1 || (!keep && !r.ok)
     };
   }
@@ -3618,9 +3658,15 @@ function openTitip(opts) {
     m.batches.forEach(function (b) { if (b.kelas === kelas && b.pcs > 0 && (!d || b.tanggal < d)) d = b.tanggal; });
     return d;
   }
+  /* Saran kalau stok tidak cukup untuk isi yang dipilih, tetapi cukup untuk isi lain: "Dengan isi 40 pcs stok ini cukup untuk 1 rencengan." */
+  function saranIsi(c) {
+    var alt = ISI_OPSI.filter(function (o) { return o !== isi && Math.floor(c.tersedia / o) > c.max; })[0];
+    return alt ? ' Dengan isi ' + alt + ' pcs, stok ini cukup untuk ' + Math.floor(c.tersedia / alt) + ' rencengan.' : '';
+  }
   function refresh() {
     var c = calc();
-    f.stokHint.textContent = 'Stok gudang Rp' + fmtNum(kelas) + (c.tgl ? ' pada ' + fmtDate(c.tgl) : '') + ': ' + fmtNum(c.tersedia) + ' pcs, cukup untuk ' + c.max + ' rencengan.';
+    f.isiHint.textContent = '1 rencengan = ' + isi + ' mainan. Mainan diambil dari belanja tertua dulu; satu rencengan boleh berisi dua belanja.';
+    f.stokHint.textContent = 'Stok gudang Rp' + fmtNum(kelas) + (c.tgl ? ' pada ' + fmtDate(c.tgl) : '') + ': ' + fmtNum(c.tersedia) + ' pcs, cukup untuk ' + c.max + ' rencengan isi ' + isi + '.';
     f.info.textContent = '';
     f.rinci.textContent = '';
     f.info.className = 'calc' + (c.bad && c.renc >= 1 ? ' err' : '');
@@ -3632,12 +3678,12 @@ function openTitip(opts) {
       f.info.appendChild(h('b', null, 'Stok tidak cukup: '));
       f.info.appendChild(document.createTextNode(
         c.tgl && awal && c.tgl < awal ? 'belum ada belanja Rp' + fmtNum(kelas) + ' pada atau sebelum ' + fmtDate(c.tgl) + ' (belanja pertama ' + fmtDate(awal) + '). Ubah tanggal titip.'
-          : 'stok Rp' + fmtNum(kelas) + ' hanya ' + fmtNum(c.tersedia) + ' pcs, cukup untuk ' + c.max + ' rencengan. Kurangi jumlah rencengan atau catat belanja baru.'));
+          : 'stok Rp' + fmtNum(kelas) + ' hanya ' + fmtNum(c.tersedia) + ' pcs, cukup untuk ' + c.max + ' rencengan isi ' + isi + '. Kurangi jumlah rencengan atau catat belanja baru.' + saranIsi(c)));
       markBad(f.renc, true);
       return;
     }
     markBad(f.renc, false);
-    f.info.appendChild(h('b', null, c.renc + ' rencengan = ' + fmtNum(c.pcs) + ' pcs'));
+    f.info.appendChild(h('b', null, c.renc + ' rencengan isi ' + isi + ' = ' + fmtNum(c.pcs) + ' pcs'));
     f.info.appendChild(document.createTextNode(kar ? '. Mainan diambil dari belanja tertua dulu.'
       : (c.al.length > 1 ? '. Rencengan gabungan dari ' + c.al.length + ' belanja' : '. Dari satu belanja') + ', HPP rata-rata ' + rp(c.hppRata) + ' per pcs. Kalau laku semua, omzet ' + rp(c.jual) + '.'));
     if (!kar) {
@@ -3655,11 +3701,12 @@ function openTitip(opts) {
   f.war.addEventListener('change', refresh);
 
   var addWar = h('button', { type: 'button', class: 'btn ghost sm', onclick: function () {
-    var keep = { kelas: kelas, renc: ni(f.renc) || 1, tgl: f.tgl.value };
-    openWarung(null, { onSaved: function (id) { openTitip({ warungId: id, kelas: keep.kelas, renc: keep.renc, tgl: keep.tgl }); } });
+    var keep = { kelas: kelas, renc: ni(f.renc) || 1, tgl: f.tgl.value, isi: isi };
+    openWarung(null, { onSaved: function (id) { openTitip({ warungId: id, kelas: keep.kelas, renc: keep.renc, tgl: keep.tgl, isi: keep.isi }); } });
   } }, '+ Warung baru');
 
   drawKelas();
+  drawIsi();
   openSheet(edit ? 'Ubah titipan' : 'Titip rencengan baru', function (body) {
     body.appendChild(h('div', { class: 'note' }, edit ? 'Ubah rencengan yang sedang ada di warung.' : kar ? 'Rencengan pertama yang kamu tinggal di warung baru.' : 'Rencengan baru yang kamu tinggal di warung. Laba dihitung nanti saat rencengannya diambil.'));
     body.appendChild(fieldEl('Tanggal titip', f.tgl));
@@ -3668,7 +3715,8 @@ function openTitip(opts) {
     if (!edit) warField.appendChild(h('div', null, addWar));
     body.appendChild(warField);
     body.appendChild(h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Untuk mainan harga'), kelasHost));
-    var rf = fieldEl('Jumlah rencengan', stepper(f.renc, 1), '1 rencengan = ' + ISI + ' mainan. Mainan diambil dari belanja tertua dulu; satu rencengan boleh berisi dua belanja.', f.renc);
+    body.appendChild(h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Isi satu rencengan'), isiHost));
+    var rf = fieldEl('Jumlah rencengan', stepper(f.renc, 1), f.isiHint, f.renc);
     rf.appendChild(f.stokHint);
     body.appendChild(rf);
     body.appendChild(f.info);
@@ -3687,7 +3735,7 @@ function openTitip(opts) {
       else if (c.bad) {
         var awal = awalBeli();
         err.push(c.tgl && awal && c.tgl < awal ? 'Belum ada belanja Rp' + fmtNum(kelas) + ' pada atau sebelum ' + fmtDate(c.tgl) + '. Belanja pertama ' + fmtDate(awal) + ', jadi tanggal titip tidak boleh lebih awal.'
-          : 'Stok Rp' + fmtNum(kelas) + ' hanya cukup untuk ' + c.max + ' rencengan (' + fmtNum(c.tersedia) + ' pcs di gudang).');
+          : 'Stok Rp' + fmtNum(kelas) + ' hanya cukup untuk ' + c.max + ' rencengan isi ' + isi + ' (' + fmtNum(c.tersedia) + ' pcs di gudang).' + saranIsi(c));
         markBad(f.renc, true);
       }
       var taken = mm.aktif.some(function (a) { return a.warungId === f.war.value && (!edit || a.id !== edit.id); });
@@ -3696,7 +3744,7 @@ function openTitip(opts) {
       if (err.length) { api.setErrors(err); return; }
       api.setErrors([]);
       var data = {
-        warung: f.war.value, batch: c.al[0].b, kelas: kelas, rencengan: c.renc, pcs: c.pcs,
+        warung: f.war.value, batch: c.al[0].b, kelas: kelas, rencengan: c.renc, isi: isi, pcs: c.pcs,
         alokasi: c.al.map(function (a) { return { b: a.b, pcs: a.pcs }; }), tanggalTitip: f.tgl.value,
         catatan: f.catatan.value.trim(), dibuat: edit ? num(edit.raw.dibuat) || Date.now() : Date.now()
       };
@@ -3705,7 +3753,7 @@ function openTitip(opts) {
       var done = busy(save);
       persist('titipan', edit ? edit.id : null, data).then(function () {
         closeSheet();
-        toast(edit ? 'Titipan diperbarui.' : 'Dititip: ' + c.renc + ' rencengan (' + fmtNum(c.pcs) + ' pcs) di ' + wNama + ', ' + (kar ? 'dari stok gudang.' : asal + '.'));
+        toast(edit ? 'Titipan diperbarui.' : 'Dititip: ' + c.renc + ' rencengan isi ' + isi + ' (' + fmtNum(c.pcs) + ' pcs) di ' + wNama + ', ' + (kar ? 'dari stok gudang.' : asal + '.'));
       }, function (e) { done(); writeFail(api, e); });
     } }, edit ? 'Simpan perubahan' : 'Simpan titipan');
     foot.appendChild(save);
@@ -3748,7 +3796,7 @@ function openAmbil(opts) {
   var f = {};
   f.sel = h('select', { class: 'inp', disabled: !!edit }, list.map(function (a) {
     var kembar = list.filter(function (x) { return x.warungId === a.warungId; }).length > 1;
-    return h('option', { value: a.id }, a.warungNama + ' · ' + a.rencengan + ' rencengan' + (kembar ? ' · ' + a.batchLabel : ''));
+    return h('option', { value: a.id }, a.warungNama + ' · ' + rencLabel(a) + (kembar ? ' · ' + a.batchLabel : ''));
   }));
   f.sel.value = pick.id;
   f.tgl = h('input', { type: 'date', class: 'inp', value: edit ? edit.tanggalAmbil : S.today, required: true });
@@ -3799,7 +3847,7 @@ function openAmbil(opts) {
     f.info.textContent = '';
     f.info.appendChild(h('h3', null, t.warungNama + ' · ' + t.batchLabel));
     f.info.appendChild(h('p', { class: 'note' },
-      'Dititip ' + fmtDate(t.tanggalTitip) + (t.hari > 0 ? ' (' + t.hari + ' hari lalu)' : ' (hari ini)') + ' · ' + t.rencengan + ' rencengan = ' + fmtNum(t.pcs) + ' pcs. ' +
+      'Dititip ' + fmtDate(t.tanggalTitip) + (t.hari > 0 ? ' (' + t.hari + ' hari lalu)' : ' (hari ini)') + ' · ' + rencLabel(t) + ' = ' + fmtNum(t.pcs) + ' pcs. ' +
       (t.campur
         ? 'Rencengan gabungan: ' + t.lapis.map(function (s) { return (s.batch ? 'Batch ' + s.batch.nomor : 'batch dihapus') + ' ' + fmtNum(s.pcs) + ' pcs (HPP ' + rp(s.h) + ')'; }).join(' + ') + '; HPP rata-rata ' + rp(t.h) + ' per pcs. '
         : 'HPP ' + rp(t.h) + ' per pcs. ') +
@@ -3974,7 +4022,7 @@ function openHpp(opts) {
     prev.appendChild(document.createTextNode('. Untung kalau laku dengan bagian warung ' + rp(m.feeRef[kelas] || 0) + ': '));
     prev.appendChild(h('b', null, rp(kelas - (m.feeRef[kelas] || 0) - total / pcs) + ' per mainan'));
     prev.appendChild(document.createTextNode('. '));
-    prev.appendChild(document.createTextNode('Sekitar ' + String(Math.round(pcs / ISI * 10) / 10).replace('.', ',') + ' rencengan. Tidak harus kelipatan ' + ISI + ': sisa mainan digabung dengan belanja berikutnya saat menitip.'));
+    prev.appendChild(document.createTextNode(rencText({ pcs: pcs }).replace(/^s/, 'S') + '. Tidak harus kelipatan ' + ISI_OPSI.join(' atau ') + ': sisa mainan digabung dengan belanja berikutnya saat menitip.'));
   }
   ['belanja', 'bahan', 'pcs'].forEach(function (k) { f[k].addEventListener('input', refresh); });
   drawKelas();
@@ -3983,7 +4031,7 @@ function openHpp(opts) {
     body.appendChild(h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Untuk mainan harga'), kelasHost, nomorBox));
     body.appendChild(fieldEl('Belanja mainan', moneyWrap(f.belanja), 'Total uang yang dipakai membeli mainan', f.belanja));
     body.appendChild(fieldEl('Bahan produksi', moneyWrap(f.bahan), 'Tali, plastik, label, dan sejenisnya. Boleh 0.', f.bahan));
-    body.appendChild(fieldEl('Jumlah mainan (pcs)', f.pcs, 'Tidak harus kelipatan ' + ISI + ' (1 rencengan = ' + ISI + ' mainan). Sisa digabung dengan belanja berikutnya.' + (minPcs > 0 ? ' Minimal ' + fmtNum(minPcs) + ' pcs karena sebagian sudah dititip.' : '')));
+    body.appendChild(fieldEl('Jumlah mainan (pcs)', f.pcs, 'Tidak harus kelipatan ' + ISI_OPSI.join(' atau ') + ' (1 rencengan = ' + ISI_OPSI.join(' atau ') + ' mainan, dipilih saat menitip). Sisa digabung dengan belanja berikutnya.' + (minPcs > 0 ? ' Minimal ' + fmtNum(minPcs) + ' pcs karena sebagian sudah dititip.' : '')));
     body.appendChild(prev);
     body.appendChild(fieldEl('Catatan', f.catatan));
     if (edit && pakai > 0) body.appendChild(h('p', { class: 'note' }, 'Belanja ini sudah dipakai ' + pakai + ' titipan, jadi tidak bisa dihapus. Mengubah nominal belanja akan mengubah HPP dan laba semua pengambilan dari belanja ini.'));
