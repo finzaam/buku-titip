@@ -504,13 +504,13 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
    - Kalau dihubungkan ke Google Sheet, setiap perubahan dikirim lewat antrean dan perubahan HP lain diambil tiap beberapa detik. */
 (function () {
   'use strict';
-  var APP_VERSI = 'v10'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
+  var APP_VERSI = 'v11'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
   var KEY = 'bukutitip.data.v1';
   var KEY_TERAKHIR = 'bukutitip.cadangan.terakhir';
   var KEY_CFG = 'bukutitip.sync.cfg';
   var KEY_OUT = 'bukutitip.sync.outbox';
   var COLL = ['warung', 'hpp', 'titipan', 'pengeluaran', 'karyawan', 'target', 'jadwal'];
-  var SKRIP_KINI = 10; // skrip Apps Script pasangan aplikasi ini
+  var SKRIP_KINI = 10; // skrip paling lama yang masih cukup untuk semua menu. Skrip v11 hanya menambah kunci bagian warung
   var store = {};
   var listeners = {};
   COLL.forEach(function (c) { store[c] = {}; listeners[c] = []; });
@@ -775,7 +775,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     var n = nAntreFoto();
     if (!cfg || !n) return '';
     var t = n + ' foto warung menunggu dikirim ke Google Drive.';
-    if (cfg.skrip && cfg.skrip < SKRIP_FOTO) t += ' Foto baru terkirim setelah skrip di Google Sheet diperbarui ke v10.';
+    if (cfg.skrip && cfg.skrip < SKRIP_FOTO) t += ' Foto baru terkirim setelah skrip di Google Sheet diperbarui ke v11.';
     else if (fotoMasalah === 'drive') t += ' Skrip di Google Sheet belum diberi izin Google Drive. Pemilik perlu menjalankan fungsi izinkanFoto di Apps Script.';
     return t;
   }
@@ -1135,7 +1135,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     if (outbox.length) line.appendChild(document.createTextNode('. ' + outbox.length + ' perubahan menunggu dikirim.'));
     sec.appendChild(line);
     if (Number(cfg.skrip) < SKRIP_KINI) sec.appendChild(h('div', { class: 'alert', style: 'margin-bottom:8px' }, h('span', { class: 'g', 'aria-hidden': 'true' }, '!'),
-      h('div', null, h('b', null, 'Skrip di Google Sheet belum v10. '), 'Pencatatan tetap jalan, tetapi target harian dan sales menukar baru aktif setelah skrip v10 ditempel di Apps Script.' + (Number(cfg.skrip) < SKRIP_FOTO ? ' Foto warung juga menunggu skrip itu.' : ''))));
+      h('div', null, h('b', null, 'Skrip di Google Sheet masih versi lama. '), 'Pencatatan tetap jalan, tetapi target harian dan sales menukar baru aktif setelah skrip v11 ditempel di Apps Script.' + (Number(cfg.skrip) < SKRIP_FOTO ? ' Foto warung juga menunggu skrip itu.' : ''))));
     if (fotoTeks()) sec.appendChild(h('p', { class: 'note' }, fotoTeks()));
     sec.appendChild(h('div', { class: 'card-sub' }, 'Setiap perubahan di HP ini otomatis dikirim ke Google Sheet dan perubahan dari HP lain diambil tiap beberapa detik. Tanpa sinyal, perubahan antre dan terkirim saat online.'));
 
@@ -1395,6 +1395,11 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
 "use strict";
 /* ===== Logika hitung (tanpa DOM) ===== */
 var KELAS = [3000, 5000];
+/* Pilihan mainan Rp5.000 disembunyikan sejak v11 (keputusan pemilik). Hitungan, struktur data, dan cadangan tetap mengenal Rp5.000.
+   Untuk memunculkannya lagi cukup ganti jadi true. */
+var PAKAI_5000 = false;
+/* Isian Rp5.000 tetap tampil kalau memang ada belanja Rp5.000 di data, supaya hitungannya bisa dibetulkan */
+function tampil5000() { return PAKAI_5000 || !!(S.model && S.model.hasKelas5); }
 var BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 var BULAN_PANJANG = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 var KATEGORI_BIAYA = ['Transport', 'Kemasan & label', 'Pulsa & internet', 'Konsumsi', 'Upah', 'Lain-lain'];
@@ -2464,7 +2469,7 @@ function drawChart(host, series) {
 /* ---- Warung di beranda: ringkas saja. Daftar lengkap, pencarian, dan ubah identitas ada di menu Warung ---- */
 function feeShort(w) {
   var f = warungFee(w);
-  return rp(f.f3) + ' per pcs' + ((S.model.hasKelas5 || f.f5 > 0) ? ' (Rp5.000: ' + rp(f.f5) + ')' : '');
+  return rp(f.f3) + ' per pcs' + (tampil5000() ? ' (Rp5.000: ' + rp(f.f5) + ')' : '');
 }
 var BERANDA_PERHATIAN = 5;
 function warungBaris(w, muted) {
@@ -3122,8 +3127,8 @@ function daftarKaryawan() {
 }
 function belumAdaTarget() {
   var teks = !tersambung() ? 'Hubungkan HP ini ke Google Sheet dulu lewat kartu “Sinkron antar HP” di menu Laporan.'
-    : isSales() ? 'Pemilik perlu memasang skrip v10 di Google Sheet dulu. Setelah itu target dan tombol Tukar muncul sendiri di sini.'
-    : 'Skrip di Google Sheet belum v10. Tempel skrip v10 di Apps Script lalu Terapkan > Kelola penerapan > Edit > Versi baru. Setelah itu menu ini langsung bisa dipakai.';
+    : isSales() ? 'Pemilik perlu memasang skrip v11 di Google Sheet dulu. Setelah itu target dan tombol Tukar muncul sendiri di sini.'
+    : 'Skrip di Google Sheet masih versi lama. Tempel skrip v11 di Apps Script lalu Terapkan > Kelola penerapan > Edit > Versi baru. Setelah itu menu ini langsung bisa dipakai.';
   return emptyBox('Target belum aktif', teks, !tersambung() ? h('button', { type: 'button', class: 'btn primary', onclick: function () { goTab('laporan'); } }, 'Buka Laporan') : null);
 }
 function kemajuan(rows) {
@@ -4625,7 +4630,7 @@ function openTitip(opts) {
     kelasHost.textContent = '';
     if (edit || ks.length < 2) {
       kelasHost.appendChild(h('span', { class: 'tag ' + (kelas === 3000 ? 'k3' : 'k5') }, 'Rp' + fmtNum(kelas)));
-      kelasHost.appendChild(h('span', { class: 'hint' }, edit ? ' Harga jual tidak bisa diubah di titipan yang sudah ada.' : ' Hanya kelas ini yang stoknya cukup.'));
+      kelasHost.appendChild(h('span', { class: 'hint' }, edit ? ' Harga jual tidak bisa diubah di titipan yang sudah ada.' : tampil5000() ? ' Hanya kelas ini yang stoknya cukup.' : ''));
     } else {
       kelasHost.appendChild(seg(ks.map(function (k) { return { key: k, label: 'Rp' + fmtNum(k) }; }), kelas, function (k) { kelas = k; drawKelas(); refresh(); }, 'Kelas harga jual'));
     }
@@ -5052,7 +5057,9 @@ function openHpp(opts) {
   function nomorNow() { return edit && kelas === edit.kelas ? edit.nomor : nextNomor(kelas); }
   function drawKelas() {
     kelasHost.textContent = '';
-    if (pakai > 0) {
+    if (!PAKAI_5000 && kelas === 3000 && !(edit && edit.kelas === 5000)) {
+      kelasHost.appendChild(h('div', { class: 'tag k3' }, 'Rp' + fmtNum(kelas)));
+    } else if (pakai > 0) {
       kelasHost.appendChild(h('div', { class: 'tag ' + (kelas === 3000 ? 'k3' : 'k5') }, 'Rp' + fmtNum(kelas)));
       kelasHost.appendChild(h('div', { class: 'hint' }, 'Belanja ini sudah dipakai untuk menitip, jadi harga jualnya tidak bisa diubah.'));
     } else {
@@ -5155,11 +5162,13 @@ function openWarung(w, opts) {
   var m = S.model;
   var edit = w || null;
   var kar = isSales(), me = aku();
+  // Bagian warung hanya diatur Owner dan Admin. Isian yang tidak tampil disimpan dengan nilai lamanya; warung baru memakai Rp500.
+  var atur3 = !kar, atur5 = !kar && tampil5000(), tarif = edit ? warungFee(edit) : { f3: 500, f5: 0 };
   var status = edit && edit.status === 'nonaktif' ? 'nonaktif' : 'aktif';
   var f = {
     nama: h('input', { type: 'text', class: 'inp', maxlength: '80', placeholder: 'Contoh: Warung Bu Siti' }),
-    fee3: mkNum(edit ? warungFee(edit).f3 : 500, 'contoh: 500'),
-    fee5: mkNum(edit ? (warungFee(edit).f5 || null) : null, 'boleh kosong'),
+    fee3: mkNum(tarif.f3, 'contoh: 500'),
+    fee5: mkNum(tarif.f5 || null, 'boleh kosong'),
     alamat: h('input', { type: 'text', class: 'inp', maxlength: '160', placeholder: 'Opsional' }),
     kontak: h('input', { type: 'text', class: 'inp', maxlength: '60', placeholder: 'Opsional, nama atau nomor yang bisa dihubungi' }),
     catatan: h('textarea', { class: 'inp', rows: '2', maxlength: '300', placeholder: 'Opsional' })
@@ -5190,8 +5199,8 @@ function openWarung(w, opts) {
     body.appendChild(fieldEl('Nama warung', f.nama));
     body.appendChild(lok.el);
     body.appendChild(fot.el);
-    body.appendChild(fieldEl('Bagian warung per mainan Rp3.000', moneyWrap(f.fee3), 'Uang yang jadi hak warung tiap satu mainan Rp3.000 terjual. Isi 0 kalau warung tidak mendapat bagian. Perubahan hanya berlaku untuk rencengan yang diambil berikutnya.', f.fee3));
-    body.appendChild(fieldEl('Bagian warung per mainan Rp5.000', moneyWrap(f.fee5), 'Boleh dikosongkan sampai kamu mulai menjual mainan Rp5.000.', f.fee5));
+    if (atur3) body.appendChild(fieldEl('Bagian warung per mainan Rp3.000', moneyWrap(f.fee3), 'Uang yang jadi hak warung tiap satu mainan Rp3.000 terjual. Isi 0 kalau warung tidak mendapat bagian. Perubahan hanya berlaku untuk rencengan yang diambil berikutnya.', f.fee3));
+    if (atur5) body.appendChild(fieldEl('Bagian warung per mainan Rp5.000', moneyWrap(f.fee5), 'Boleh dikosongkan sampai kamu mulai menjual mainan Rp5.000.', f.fee5));
     body.appendChild(fieldEl('Alamat', f.alamat));
     body.appendChild(fieldEl('Kontak', f.kontak));
     if (edit && !kar) body.appendChild(h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Status'), statusHost));
@@ -5209,14 +5218,14 @@ function openWarung(w, opts) {
           err.push('Nama warung ini sudah terdaftar. Satu warung hanya bisa didaftarkan sekali. Cek lagi nama atau tambahkan lokasinya.'); markBad(f.nama, true);
         }
       }
-      if (f.fee3.value === '') { err.push('Isi bagian warung per mainan Rp3.000. Isi 0 kalau warung tidak mendapat bagian.'); markBad(f.fee3, true); } else markBad(f.fee3, false);
-      if (ni(f.fee3) >= 3000) err.push('Bagian warung per mainan Rp3.000 harus lebih kecil dari Rp3.000.');
-      if (ni(f.fee5) >= 5000) err.push('Bagian warung per mainan Rp5.000 harus lebih kecil dari Rp5.000.');
+      if (atur3 && f.fee3.value === '') { err.push('Isi bagian warung per mainan Rp3.000. Isi 0 kalau warung tidak mendapat bagian.'); markBad(f.fee3, true); } else markBad(f.fee3, false);
+      if (atur3 && ni(f.fee3) >= 3000) err.push('Bagian warung per mainan Rp3.000 harus lebih kecil dari Rp3.000.');
+      if (atur5 && ni(f.fee5) >= 5000) err.push('Bagian warung per mainan Rp5.000 harus lebih kecil dari Rp5.000.');
       if (!edit && !lok.nilai()) err.push(lok.mencari() ? 'Titik lokasi masih dicari. Tunggu sebentar, lalu simpan lagi.' : 'Titik lokasi wajib diisi untuk warung baru. Nyalakan GPS, lalu ketuk “Ambil titik lokasi”.');
       if (fot.sibuk()) err.push('Foto masih disiapkan. Tunggu sebentar, lalu simpan lagi.');
       if (err.length) { api.setErrors(err); return; }
       api.setErrors([]);
-      var data = { nama: f.nama.value.trim(), bagian3: ni(f.fee3), bagian5: ni(f.fee5), alamat: f.alamat.value.trim(), kontak: f.kontak.value.trim(), catatan: f.catatan.value.trim(), status: status, dibuat: edit ? num(edit.dibuat) || Date.now() : Date.now() };
+      var data = { nama: f.nama.value.trim(), bagian3: atur3 ? ni(f.fee3) : tarif.f3, bagian5: atur5 ? ni(f.fee5) : tarif.f5, alamat: f.alamat.value.trim(), kontak: f.kontak.value.trim(), catatan: f.catatan.value.trim(), status: status, dibuat: edit ? num(edit.dibuat) || Date.now() : Date.now() };
       // Penanda sales juga diisi server; ini hanya supaya tampilan di HP ini langsung benar
       if (lok.nilai()) data.lokasi = lok.nilai();
       if (fot.dibuang()) data.foto = ''; // server menghapus nomor fotonya; file di Drive dibiarkan
