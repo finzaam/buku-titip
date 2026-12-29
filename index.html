@@ -136,13 +136,13 @@ h1, h2, h3, p { margin: 0; }
   border-top: 1px solid var(--border);
 }
 .nav::-webkit-scrollbar { display: none; }
-/* Delapan menu tidak muat di HP kecil: tiap tombol punya lebar minimum dan barisnya bisa digeser. Margin auto di ujung menengahkan menu kalau muat. */
+/* Paling banyak lima tombol (sisanya di Lainnya), jadi muat di HP kecil. Margin auto di ujung menengahkan menu. */
 .nav button:first-child { margin-left: auto; }
 .nav button:last-child { margin-right: auto; }
 .nav button {
-  flex: 1 0 66px; max-width: 130px; min-width: 66px;
+  flex: 1 0 56px; max-width: 130px; min-width: 56px;
   display: flex; flex-direction: column; align-items: center; gap: 2px;
-  min-height: 52px; padding: 6px 4px;
+  min-height: 52px; padding: 6px 2px;
   background: none; border: 0; border-radius: 12px; cursor: pointer;
   color: var(--ink-2); font-size: 12px; font-weight: 550;
 }
@@ -475,6 +475,13 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
 .nav button { position: relative; }
 .nav .jml { position: absolute; top: 3px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #c62828; color: #fff; font-size: 11.5px; font-weight: 700; line-height: 18px; text-align: center; }
 @media (min-width: 760px) { .nav .jml { position: static; } }
+/* ---- v12: menu Lainnya ---- */
+.menulain .row { min-height: 60px; justify-content: flex-start; align-items: center; gap: 14px; padding-left: 10px; padding-right: 10px; }
+.menulain svg { width: 24px; height: 24px; flex: none; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tbl.lap th, .tbl.lap td { padding-left: 4px; padding-right: 4px; }
+.tbl.lap th:first-child { width: 100%; }
+.tbl.lap .hint { margin-top: 0; }
+.menulain [aria-current="page"] { background: var(--surface-2); }
 @media (max-width: 360px) { .grid2.logtgl { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
@@ -504,7 +511,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
    - Kalau dihubungkan ke Google Sheet, setiap perubahan dikirim lewat antrean dan perubahan HP lain diambil tiap beberapa detik. */
 (function () {
   'use strict';
-  var APP_VERSI = 'v11'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
+  var APP_VERSI = 'v12'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
   var KEY = 'bukutitip.data.v1';
   var KEY_TERAKHIR = 'bukutitip.cadangan.terakhir';
   var KEY_CFG = 'bukutitip.sync.cfg';
@@ -1061,7 +1068,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     return true;
   }
 
-  /* ================= Tampilan kartu di menu Laporan ================= */
+  /* ================= Tampilan kartu di menu Pengaturan ================= */
   var uidN = 0;
   function jam(ms) {
     var d = new Date(ms);
@@ -1160,7 +1167,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     sec.appendChild(h('div', { class: 'hero-actions' }, bSync, bSalin, bTaut));
     sec.appendChild(h('div', { class: 'box', style: 'margin-top:12px' },
       h('h3', null, 'Kode pasang pemilik atau admin'),
-      h('p', { class: 'note' }, 'Pakai kode ini untuk HP-mu yang lain atau untuk admin yang menukar rencengan. Pemegang kode ini melihat semua data, termasuk laba dan biaya. Untuk sales, buat kode terpisah per orang di bagian "Sales dan komisi" di atas.'),
+      h('p', { class: 'note' }, 'Pakai kode ini untuk HP-mu yang lain atau untuk admin yang menukar rencengan. Pemegang kode ini melihat semua data, termasuk laba dan biaya. Untuk sales, buat kode terpisah per orang di menu Karyawan.'),
       h('div', { style: 'margin-top:8px' }, kodeBox)));
     sec.appendChild(h('div', { class: 'hero-actions' }, bPut));
     sec.appendChild(err);
@@ -1305,8 +1312,8 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   }
 
   function card(h, toast, fmtDate) {
-    if (cfg && cfg.peran === 'admin') return h('div', { class: 'stack' }, salesCard(h, toast), backupCard(h, toast, fmtDate, true), versiCard(h, toast));
-    return h('div', { class: 'stack' }, syncCard(h, toast), backupCard(h, toast, fmtDate), versiCard(h, toast));
+    if (cfg && cfg.peran === 'admin') return h('div', { class: 'stack' }, salesCard(h, toast), versiCard(h, toast), backupCard(h, toast, fmtDate, true));
+    return h('div', { class: 'stack' }, syncCard(h, toast), versiCard(h, toast), backupCard(h, toast, fmtDate));
   }
 
   /* Jejak perubahan (hanya pemilik dan admin): ringkasan per orang dan daftar terbaru */
@@ -1361,7 +1368,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
       var adaPengendali = !!navigator.serviceWorker.controller;
       navigator.serviceWorker.addEventListener('controllerchange', function () {
         if (!adaPengendali) { adaPengendali = true; return; }
-        if (api && typeof api.onNotice === 'function') api.onNotice('Versi baru aplikasi sudah terpasang. Tutup lalu buka lagi aplikasinya, atau buka ' + (cfg && cfg.peran === 'sales' ? 'Target' : 'Laporan') + ' > Versi aplikasi > Perbarui aplikasi.');
+        if (api && typeof api.onNotice === 'function') api.onNotice('Versi baru aplikasi sudah terpasang. Tutup lalu buka lagi aplikasinya, atau buka ' + (cfg && cfg.peran === 'sales' ? 'Target' : 'Lainnya > Pengaturan') + ' > Versi aplikasi > Perbarui aplikasi.');
       });
     }
     if (/[?&]v=\d+/.test(location.search) && window.history && history.replaceState) history.replaceState(null, '', location.pathname + (location.hash || ''));
@@ -1383,7 +1390,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     if (mm) {
       var pp = bacaPasang(decodeURIComponent(mm[1]));
       if (window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search);
-      if (pp && (!cfg || cfg.u !== pp.u || cfg.k !== pp.k)) sambungkan(pp.u, pp.k).catch(function () { /* terlihat di kartu Laporan */ });
+      if (pp && (!cfg || cfg.u !== pp.u || cfg.k !== pp.k)) sambungkan(pp.u, pp.k).catch(function () { /* terlihat di menu Pengaturan */ });
     }
   } catch (e) { /* abaikan */ }
 
@@ -2099,7 +2106,9 @@ var TABS = [
   { key: 'belanja', label: 'Belanja', icon: 'M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2' },
   { key: 'biaya', label: 'Biaya', icon: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6' },
   { key: 'laporan', label: 'Laporan', icon: 'M5 20V11M12 20V4M19 20v-6' },
-  { key: 'log', label: 'Log', icon: 'M5 4h14v16H5zM8.5 9h7M8.5 13h7M8.5 17h4' }
+  { key: 'karyawan', label: 'Karyawan', icon: 'M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.4c2.1.8 3.5 2.9 3.5 5.6' },
+  { key: 'log', label: 'Log', icon: 'M5 4h14v16H5zM8.5 9h7M8.5 13h7M8.5 17h4' },
+  { key: 'pengaturan', label: 'Pengaturan', icon: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4M9 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4' }
 ];
 /* Versi mandiri: HP sales hanya punya dua menu. Peran ditentukan server dari kode yang dipasang. */
 var TAB_SALES = [TABS[2], TABS[3]];
@@ -2114,7 +2123,23 @@ function tersambung() { return !!(window.__lokal && typeof window.__lokal.status
 /* Menu Log hanya ada di versi mandiri (data log ada di tab "jejak" di Google Sheet), dan tidak untuk sales */
 /* Menu Log hanya muncul kalau HP ini tersambung ke Google Sheet; log disimpan di Sheet, bukan di HP. */
 function adaLog() { return !!(window.__lokal && typeof window.__lokal.log === 'function' && tersambung()); }
-function tabsAktif() { return isSales() ? TAB_SALES : TABS.filter(function (t) { return (t.key !== 'log' || adaLog()) && (t.key !== 'target' || !!window.__lokal); }); }
+function tabsAktif() { return isSales() ? TAB_SALES : TABS.filter(function (t) { return (t.key !== 'log' || adaLog()) && (['target', 'karyawan', 'pengaturan'].indexOf(t.key) < 0 || !!window.__lokal) && (t.key !== 'karyawan' || bisaKelola()); }); }
+/* Baris menu memuat paling banyak lima tombol supaya tidak terpotong di HP: empat menu harian, sisanya dibuka lewat Lainnya */
+var MENU_UTAMA = 4, IKON_LAINNYA = 'M4 6h16M4 12h16M4 18h16';
+var KET_MENU = { belanja: 'Catat belanja mainan, lihat batch dan HPP', biaya: 'Transport, kemasan, upah, dan biaya lain', laporan: 'Laba rugi, per batch, per warung, arus kas, dan unduhan',
+  karyawan: 'Sales, admin, komisi, dan kode pasang', log: 'Siapa mencatat dan mengubah apa', pengaturan: 'Sambungan Google Sheet, perbarui aplikasi, dan cadangan data' };
+function menuLain() { var t = tabsAktif(); return t.length > MENU_UTAMA + 1 ? t.slice(MENU_UTAMA) : []; }
+function openMenuLain() {
+  openSheet('Menu lainnya', function (body) {
+    var list = h('div', { class: 'list menulain' });
+    menuLain().forEach(function (t) {
+      list.appendChild(h('button', { type: 'button', class: 'row', 'aria-current': t.key === S.tab ? 'page' : null, onclick: function () { closeSheet(); goTab(t.key); } },
+        sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: t.icon })),
+        h('div', { class: 'row-main' }, h('div', { class: 'row-t' }, t.label), h('div', { class: 'row-s' }, KET_MENU[t.key] || ''))));
+    });
+    body.appendChild(list);
+  }, function (foot, api) { foot.appendChild(h('button', { type: 'button', class: 'btn', onclick: api.close }, 'Tutup')); });
+}
 var GRAFIK = [{ key: 'hari', label: 'Harian' }, { key: 'minggu', label: 'Mingguan' }, { key: 'bulan', label: 'Bulanan' }];
 var S = {
   tab: 'beranda',
@@ -2668,7 +2693,7 @@ function salesOwnerCard(r) {
   sec.appendChild(h('div', { class: 'card-title' }, 'Sales dan komisi'));
   sec.appendChild(h('div', { class: 'card-sub' }, 'Sales mengerjakan target kunjungan, menukar rencengan, dan mencari warung baru. Sales tidak melihat laba, HPP, biaya, atau komisi. Komisi dihitung saat toko yang ia daftarkan menerima rencengan pertama (siapa pun yang menitipkan), sebesar nilai komisi per toko. Periode: ' + rangeLabel(S.periode, r[0], r[1], S.model.firstDate) + '.'));
   var list = cleanDocs('karyawan', S.raw.karyawan || []).filter(function (k) { return k.peran !== 'admin'; }).sort(function (a, b) { return String(a.nama).localeCompare(String(b.nama)); });
-  if (!L.status()) sec.appendChild(alertBox('info', 'i', 'Hubungkan HP ini ke Google Sheet dulu (kartu “Sinkron antar HP” di bawah). Setelah itu sales bisa memasang aplikasi dengan kode pasangnya.'));
+  if (!L.status()) sec.appendChild(alertBox('info', 'i', 'Hubungkan HP ini ke Google Sheet dulu (menu Lainnya > Pengaturan). Setelah itu sales bisa memasang aplikasi dengan kode pasangnya.'));
   if (list.length) {
     var tot = 0, rows = h('div', { class: 'list', style: 'margin-top:6px' });
     list.forEach(function (k) {
@@ -2703,7 +2728,7 @@ function adminOwnerCard() {
   sec.appendChild(h('div', { class: 'card-title' }, 'Admin'));
   sec.appendChild(h('div', { class: 'card-sub' }, 'Admin membantu mencatat belanja, biaya, dan menukar rencengan. Admin melihat semua angka, termasuk laba, tetapi tidak bisa mengelola karyawan atau kode. Tiap admin punya kode sendiri, dan setiap perubahan yang ia buat tercatat atas namanya.'));
   var list = cleanDocs('karyawan', S.raw.karyawan || []).filter(function (k) { return k.peran === 'admin'; }).sort(function (a, b) { return String(a.nama).localeCompare(String(b.nama)); });
-  if (!L.status()) sec.appendChild(alertBox('info', 'i', 'Hubungkan HP ini ke Google Sheet dulu (kartu “Sinkron antar HP” di bawah). Setelah itu admin bisa memasang aplikasi dengan kode pasangnya.'));
+  if (!L.status()) sec.appendChild(alertBox('info', 'i', 'Hubungkan HP ini ke Google Sheet dulu (menu Lainnya > Pengaturan). Setelah itu admin bisa memasang aplikasi dengan kode pasangnya.'));
   if (list.length) {
     var rows = h('div', { class: 'list', style: 'margin-top:6px' });
     list.forEach(function (k) {
@@ -2721,6 +2746,19 @@ function adminOwnerCard() {
   }
   if (canW()) sec.appendChild(h('div', { class: 'hero-actions' }, h('button', { type: 'button', class: 'btn primary', onclick: function () { openSales(null, 'admin'); } }, '+ Tambah admin')));
   return sec;
+}
+
+/* ===== Tab: Karyawan (v12, sebelumnya di Laporan). Hanya untuk pemilik. ===== */
+function viewKaryawan() {
+  var r = periodRange(S.periode, S.today, S.rentang), box = h('div', { class: 'stack' });
+  box.appendChild(filterCard(false));
+  addKids(box, [salesOwnerCard(r), adminOwnerCard()]);
+  return box;
+}
+/* ===== Tab: Pengaturan (v12, sebelumnya di Laporan): sambungan Google Sheet, versi aplikasi, cadangan. Hanya ada di versi mandiri (PWA). ===== */
+function viewPengaturan() {
+  if (typeof window.__lokal.card !== 'function') return h('div', { class: 'stack' });
+  return window.__lokal.card(h, toast, fmtDate);
 }
 
 /* ===== Tab: Log (aktivitas karyawan) =====
@@ -2813,8 +2851,8 @@ function viewLog() {
   if (!tersambung()) {
     box.appendChild(h('section', { class: 'card', 'aria-label': 'Log aktivitas' },
       h('div', { class: 'card-title' }, 'Log aktivitas'),
-      h('p', { class: 'note', style: 'margin-top:6px' }, 'Log mencatat siapa mengubah apa. Log hanya tersedia kalau HP ini sudah tersambung ke Google Sheet. Hubungkan lewat kartu “Sinkron antar HP” di menu Laporan.'),
-      h('div', { class: 'hero-actions' }, h('button', { type: 'button', class: 'btn primary', onclick: function () { goTab('laporan'); } }, 'Buka Laporan'))));
+      h('p', { class: 'note', style: 'margin-top:6px' }, 'Log mencatat siapa mengubah apa. Log hanya tersedia kalau HP ini sudah tersambung ke Google Sheet. Hubungkan lewat kartu “Sinkron antar HP” di menu Lainnya > Pengaturan.'),
+      h('div', { class: 'hero-actions' }, h('button', { type: 'button', class: 'btn primary', onclick: function () { goTab('pengaturan'); } }, 'Buka Pengaturan'))));
     return box;
   }
   if (!L.termuat && !L.loading) muatLog(false);
@@ -3126,10 +3164,10 @@ function daftarKaryawan() {
   return list.concat([{ id: 'pemilik', nama: 'Owner', aktif: true, sales: false }]);
 }
 function belumAdaTarget() {
-  var teks = !tersambung() ? 'Hubungkan HP ini ke Google Sheet dulu lewat kartu “Sinkron antar HP” di menu Laporan.'
+  var teks = !tersambung() ? 'Hubungkan HP ini ke Google Sheet dulu lewat kartu “Sinkron antar HP” di menu Lainnya > Pengaturan.'
     : isSales() ? 'Pemilik perlu memasang skrip v11 di Google Sheet dulu. Setelah itu target dan tombol Tukar muncul sendiri di sini.'
     : 'Skrip di Google Sheet masih versi lama. Tempel skrip v11 di Apps Script lalu Terapkan > Kelola penerapan > Edit > Versi baru. Setelah itu menu ini langsung bisa dipakai.';
-  return emptyBox('Target belum aktif', teks, !tersambung() ? h('button', { type: 'button', class: 'btn primary', onclick: function () { goTab('laporan'); } }, 'Buka Laporan') : null);
+  return emptyBox('Target belum aktif', teks, !tersambung() ? h('button', { type: 'button', class: 'btn primary', onclick: function () { goTab('pengaturan'); } }, 'Buka Pengaturan') : null);
 }
 function kemajuan(rows) {
   var n = rows.length, d = rows.filter(function (x) { return x.st === 'selesai' || x.st === 'awal'; }).length;
@@ -3266,8 +3304,8 @@ function viewTarget() {
     }
     box.appendChild(c);
   });
-  if (!daftarKaryawan().some(function (k) { return k.sales && k.aktif; })) box.appendChild(h('p', { class: 'note' }, ada ? 'Belum ada sales. Tambahkan di menu Laporan > Sales dan komisi.'
-    : 'Belum ada sales. Tambahkan di menu Laporan > Sales dan komisi, atau buat target untuk dirimu sendiri lewat “+ Buat target”.'));
+  if (!daftarKaryawan().some(function (k) { return k.sales && k.aktif; })) box.appendChild(h('p', { class: 'note' }, ada ? (isAdmin() ? 'Belum ada sales. Pemilik yang menambahkan sales.' : 'Belum ada sales. Tambahkan di menu Lainnya > Karyawan.')
+    : (isAdmin() ? 'Belum ada sales. Pemilik yang menambahkan sales. Kamu juga bisa' : 'Belum ada sales. Tambahkan di menu Lainnya > Karyawan, atau') + ' buat target untuk dirimu sendiri lewat “+ Buat target”.'));
   return box;
 }
 
@@ -4056,6 +4094,20 @@ function reportTable(rows) {
   t.appendChild(tb);
   return h('div', { class: 'tbl-wrap' }, t);
 }
+/* Tabel di Laporan hanya menampilkan beberapa baris teratas. Baris total dan unduhan tetap menghitung semua baris. */
+var LAP_BARIS = 10;
+function barisLap(list, key) { return S.lim[key] ? list : list.slice(0, LAP_BARIS); }
+function tombolLap(card, key, n, apa) {
+  if (n <= LAP_BARIS) return;
+  var semua = !!S.lim[key], nama = card.getAttribute('aria-label');
+  card.appendChild(h('div', { class: 'hint', style: 'margin-top:8px' }, semua ? 'Menampilkan semua ' + n + ' ' + apa + '.' : 'Menampilkan ' + LAP_BARIS + ' dari ' + n + ' ' + apa + '. Total dan unduhan menghitung semuanya.'));
+  card.appendChild(h('button', { type: 'button', class: 'btn block', style: 'margin-top:8px', 'aria-expanded': semua ? 'true' : 'false', onclick: function () {
+    S.lim[key] = !semua; render();
+    if (semua) { var c = document.querySelector('section[aria-label="' + nama + '"]'); if (c) c.scrollIntoView({ block: 'start' }); }
+  } }, semua ? 'Tampilkan ' + LAP_BARIS + ' saja' : 'Lihat semua ' + n + ' ' + apa));
+}
+/* Selama hanya ada kelas Rp3.000, harga di depan nama batch tidak perlu diulang di tiap baris */
+function namaBatchLap(o) { return !tampil5000() && o.nomor ? 'Batch ' + o.nomor : o.label; }
 function viewLaporan() {
   var m = S.model;
   var r = periodRange(S.periode, S.today, S.rentang);
@@ -4079,24 +4131,27 @@ function viewLaporan() {
   if (s.noHpp > 0) lr.appendChild(alertBox('', '!', s.noHpp + ' pengambilan belum punya HPP, jadi laba terlalu besar. Periksa catatan belanja batch.'));
   box.appendChild(lr);
 
-  var pb = perBatch(s);
+  var pb = perBatch(s).reverse(); // batch terbaru di atas
   var bc = h('section', { class: 'card', 'aria-label': 'Laba per batch' });
   bc.appendChild(h('div', { class: 'card-title' }, 'Laba per batch'));
-  bc.appendChild(h('div', { class: 'card-sub' }, 'Dari rencengan yang diambil di periode ini. Laba kotor belum dikurangi biaya operasional.'));
+  bc.appendChild(h('div', { class: 'card-sub' }, 'Dari rencengan yang diambil di periode ini. Laba kotor belum dikurangi biaya operasional. Batch terbaru di atas.'));
   if (!pb.length) {
     bc.appendChild(h('div', { class: 'card-sub', style: 'margin-top:6px' }, 'Belum ada rencengan yang diambil di periode ini.'));
   } else {
-    var bt = h('table', { class: 'tbl' });
-    bt.appendChild(h('thead', null, h('tr', null, h('th', null, 'Batch'), h('th', { class: 'n' }, 'Terjual'), h('th', { class: 'n' }, 'Omzet'), h('th', { class: 'n' }, 'Laba kotor'))));
+    var bt = h('table', { class: 'tbl lap' });
+    bt.appendChild(h('thead', null, h('tr', null, h('th', null, 'Batch'), h('th', { class: 'n' }, 'Omzet'), h('th', { class: 'n' }, 'Laba kotor'))));
     var bb = h('tbody');
     var bt0 = { terjual: 0, omzet: 0, labaKotor: 0 };
     pb.forEach(function (o) {
       bt0.terjual += o.terjual; bt0.omzet += o.omzet; bt0.labaKotor += o.labaKotor;
-      bb.appendChild(h('tr', null, h('td', null, o.label), h('td', { class: 'n' }, o.terjual + ' pcs'), h('td', { class: 'n' }, rp(o.omzet)), h('td', { class: 'n' }, rp(o.labaKotor))));
     });
-    bb.appendChild(h('tr', { class: 'total' }, h('td', null, 'Total'), h('td', { class: 'n' }, bt0.terjual + ' pcs'), h('td', { class: 'n' }, rp(bt0.omzet)), h('td', { class: 'n' }, rp(bt0.labaKotor))));
+    barisLap(pb, 'lapBatch').forEach(function (o) {
+      bb.appendChild(h('tr', null, h('td', null, namaBatchLap(o), h('div', { class: 'hint' }, fmtNum(o.terjual) + ' pcs terjual')), h('td', { class: 'n' }, rp(o.omzet)), h('td', { class: 'n' }, rp(o.labaKotor))));
+    });
+    bb.appendChild(h('tr', { class: 'total' }, h('td', null, 'Total ' + pb.length + ' batch', h('div', { class: 'hint' }, fmtNum(bt0.terjual) + ' pcs terjual')), h('td', { class: 'n' }, rp(bt0.omzet)), h('td', { class: 'n' }, rp(bt0.labaKotor))));
     bt.appendChild(bb);
     bc.appendChild(h('div', { class: 'tbl-wrap', style: 'margin-top:6px' }, bt));
+    tombolLap(bc, 'lapBatch', pb.length, 'batch');
   }
   box.appendChild(bc);
 
@@ -4114,21 +4169,26 @@ function viewLaporan() {
   var pw = perWarung(s);
   var wc = h('section', { class: 'card', 'aria-label': 'Penjualan per warung' });
   wc.appendChild(h('div', { class: 'card-title' }, 'Per warung'));
+  if (pw.length) wc.appendChild(h('div', { class: 'card-sub' }, 'Omzet terbesar di atas.'));
   if (!pw.length) {
     wc.appendChild(h('div', { class: 'card-sub' }, 'Belum ada rencengan yang diambil di periode ini.'));
   } else {
-    var t = h('table', { class: 'tbl' });
-    t.appendChild(h('thead', null, h('tr', null, h('th', null, 'Warung'), h('th', { class: 'n' }, 'Omzet'), h('th', { class: 'n' }, 'Setoran'), h('th', { class: 'n' }, 'Kurang'))));
+    var t = h('table', { class: 'tbl lap' });
+    t.appendChild(h('thead', null, h('tr', null, h('th', null, 'Warung'), h('th', { class: 'n' }, 'Omzet'), h('th', { class: 'n' }, 'Kurang'))));
     var tb = h('tbody');
     var tot = { omzet: 0, setoran: 0, kurang: 0 };
     pw.forEach(function (o) {
       var kurang = o.pend - o.setoran;
       tot.omzet += o.omzet; tot.setoran += o.setoran; tot.kurang += kurang;
-      tb.appendChild(h('tr', null, h('td', null, o.nama), h('td', { class: 'n' }, rp(o.omzet)), h('td', { class: 'n' }, rp(o.setoran)), h('td', { class: 'n' }, rp(kurang))));
     });
-    tb.appendChild(h('tr', { class: 'total' }, h('td', null, 'Total'), h('td', { class: 'n' }, rp(tot.omzet)), h('td', { class: 'n' }, rp(tot.setoran)), h('td', { class: 'n' }, rp(tot.kurang))));
+    barisLap(pw, 'lapWarung').forEach(function (o) {
+      var kurang = o.pend - o.setoran;
+      tb.appendChild(h('tr', null, h('td', null, o.nama, h('div', { class: 'hint' }, 'Setoran ' + rp(o.setoran))), h('td', { class: 'n' }, rp(o.omzet)), h('td', { class: 'n' }, rp(kurang))));
+    });
+    tb.appendChild(h('tr', { class: 'total' }, h('td', null, 'Total ' + pw.length + ' warung', h('div', { class: 'hint' }, 'Setoran ' + rp(tot.setoran))), h('td', { class: 'n' }, rp(tot.omzet)), h('td', { class: 'n' }, rp(tot.kurang))));
     t.appendChild(tb);
     wc.appendChild(h('div', { class: 'tbl-wrap', style: 'margin-top:6px' }, t));
+    tombolLap(wc, 'lapWarung', pw.length, 'warung');
     wc.appendChild(h('div', { class: 'hero-actions' }, h('button', { type: 'button', class: 'btn', onclick: function () { S.cari.mode = 'laba'; goTab('warung'); } }, 'Lihat laba per warung')));
   }
   box.appendChild(wc);
@@ -4144,12 +4204,6 @@ function viewLaporan() {
   if (!S.dl) ex.appendChild(h('p', { class: 'note', style: 'margin-top:10px' }, 'Unduh file belum tersedia di tampilan ini. Buka halaman lewat claude.ai untuk mengunduh, atau pakai tombol salin.'));
   else ex.appendChild(h('p', { class: 'note', style: 'margin-top:10px' }, 'Excel berisi enam lembar: ringkasan, per warung, per batch, pengambilan, belanja & batch, dan biaya.'));
   box.appendChild(ex);
-  // Hanya ada di versi mandiri (PWA) yang menyimpan data di HP
-  var soc = salesOwnerCard(r);
-  if (soc) box.appendChild(soc);
-  var adc = adminOwnerCard();
-  if (adc) box.appendChild(adc);
-  if (window.__lokal && typeof window.__lokal.card === 'function') box.appendChild(window.__lokal.card(h, toast, fmtDate));
   return box;
 }
 
@@ -5281,9 +5335,9 @@ function openSales(k, peranBaru) {
     body.appendChild(h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Status'), statusHost, h('div', { class: 'hint' }, (adm ? 'Admin' : 'Sales') + ' nonaktif langsung tidak bisa masuk lagi.')));
     var box = h('div', { class: 'box' }, h('h3', null, 'Kode pasang ' + sebut));
     if (!terhubung) {
-      box.appendChild(h('p', { class: 'note' }, 'HP ini belum tersambung ke Google Sheet. Hubungkan dulu lewat kartu “Sinkron antar HP” di menu Laporan, baru kode pasang bisa dibuat.'));
+      box.appendChild(h('p', { class: 'note' }, 'HP ini belum tersambung ke Google Sheet. Hubungkan dulu lewat kartu “Sinkron antar HP” di menu Lainnya > Pengaturan, baru kode pasang bisa dibuat.'));
     } else {
-      box.appendChild(h('p', { class: 'note' }, 'Kirim lewat chat pribadi ke ' + edit.nama + '. ' + (adm ? 'Admin' : 'Sales') + ' memasang aplikasi, membuka menu Laporan, lalu menempel kode ini di bagian “Admin atau sales”. Kode ini khusus untuknya, jangan dibagi ke orang lain.'));
+      box.appendChild(h('p', { class: 'note' }, 'Kirim lewat chat pribadi ke ' + edit.nama + '. ' + (adm ? 'Admin' : 'Sales') + ' memasang aplikasi, membuka menu Lainnya > Pengaturan, lalu menempel kode ini di bagian “Admin atau sales”. Kode ini khusus untuknya, jangan dibagi ke orang lain.'));
       var kodeInp = h('input', { type: 'text', class: 'inp', readonly: true, value: L.kodePasangUntuk(edit.kode), 'aria-label': 'Kode pasang ' + sebut });
       box.appendChild(h('div', { style: 'margin-top:8px' }, kodeInp));
       box.appendChild(h('div', { class: 'hero-actions' },
@@ -5379,12 +5433,16 @@ function renderNav() {
   var nav = $('nav');
   var sl = nav.scrollLeft;
   nav.textContent = '';
+  var lain = menuLain();
   tabsAktif().forEach(function (t) {
+    if (lain.indexOf(t) >= 0) return;
     var ic = sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: t.icon }));
     var jml = t.key !== 'target' || !adaTarget() ? 0 : isSales() ? targetHari(S.target, meId(), S.today, S.today).filter(function (x) { return x.st === 'buka'; }).length : S.target.perlu.length;
     nav.appendChild(h('button', { type: 'button', 'aria-current': t.key === S.tab ? 'page' : null, onclick: function () { goTab(t.key); } }, ic, h('span', null, t.label), jml > 0 ? h('span', { class: 'jml', 'aria-label': jml + (isSales() ? ' target belum selesai' : ' warung perlu dijadwalkan ulang') }, jml > 99 ? '99+' : String(jml)) : null));
   });
-  // Delapan menu bisa lebih lebar dari layar: menu yang aktif ditengahkan saat berpindah, dan posisi geser dijaga saat layar disegarkan.
+  if (lain.length) nav.appendChild(h('button', { type: 'button', 'aria-haspopup': 'dialog', 'aria-current': lain.some(function (t) { return t.key === S.tab; }) ? 'page' : null, onclick: openMenuLain },
+    sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: IKON_LAINNYA })), h('span', null, 'Lainnya')));
+  // Kalau barisnya tetap lebih lebar dari layar (huruf diperbesar): menu yang aktif ditengahkan saat berpindah, dan posisi geser dijaga saat layar disegarkan.
   if (nav.scrollWidth > nav.clientWidth + 1) {
     var cur = nav.querySelector('[aria-current="page"]');
     if (cur && navTerakhir !== S.tab) nav.scrollLeft = Math.max(0, cur.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2);
@@ -5406,7 +5464,7 @@ function renderSync() {
   el.lastChild.textContent = txt;
 }
 
-var VIEWS = { beranda: viewBeranda, kunjungan: viewKunjungan, warung: viewWarung, belanja: viewBelanja, biaya: viewBiaya, laporan: viewLaporan, log: viewLog, target: viewTarget };
+var VIEWS = { beranda: viewBeranda, kunjungan: viewKunjungan, warung: viewWarung, belanja: viewBelanja, biaya: viewBiaya, laporan: viewLaporan, log: viewLog, target: viewTarget, karyawan: viewKaryawan, pengaturan: viewPengaturan };
 function render() {
   computeModel();
   // HP sales hanya punya menu Target dan Warung; alamat menu lain diarahkan ke menu pertamanya
@@ -5474,6 +5532,7 @@ function init() {
   S.hasXlsx = typeof XLSX !== 'undefined';
   window.addEventListener('hashchange', function () {
     S.tab = tabFromHash(); window.scrollTo(0, 0);
+    S.lim.lapBatch = S.lim.lapWarung = false; // tabel Laporan kembali ringkas tiap kali menu dibuka
     if (S.tab === 'log') { S.log.termuat = false; S.log.edit = false; S.log.buka = false; } // tiap kali menu Log dibuka, isinya dimuat ulang
     render();
   });
