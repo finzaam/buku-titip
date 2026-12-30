@@ -1,7 +1,7 @@
 /* Service worker: menyimpan berkas aplikasi di HP supaya bisa dibuka tanpa internet.
    Kalau kamu mengunggah versi baru, ubah angka VERSI di bawah (dan angka APP_VERSI di lokal.js, harus sama)
    supaya HP mengambil berkas baru. */
-var VERSI = 'v15';
+var VERSI = 'v16';
 var CACHE = 'buku-titip-' + VERSI;
 var BERKAS = ['./', 'index.html', 'manifest.webmanifest', 'xlsx.full.min.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
@@ -42,4 +42,27 @@ self.addEventListener('fetch', function (e) {
       return hit || net;
     });
   }));
+});
+
+/* ===== Notifikasi (v16) =====
+   Isi kiriman: j = judul, i = isi, u = menu yang dibuka saat diketuk, t = tanda (kabar baru dengan tanda yang sama menggantikan yang lama). */
+self.addEventListener('push', function (e) {
+  var d = {};
+  try { d = e.data.json().data || {}; } catch (x) { d = {}; }
+  var o = { body: String(d.i || ''), icon: 'icon-192.png', lang: 'id', data: { u: /^[a-z]{1,20}$/.test(d.u || '') ? d.u : '' } };
+  if (d.t) { o.tag = String(d.t); o.renotify = true; }
+  e.waitUntil(self.registration.showNotification(String(d.j || 'rencengan'), o));
+});
+self.addEventListener('notificationclick', function (e) {
+  var u = (e.notification.data || {}).u || '';
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (cs) {
+    var c = cs.filter(function (x) { return x.url.indexOf(self.registration.scope) === 0; })[0];
+    if (!c) return self.clients.openWindow(self.registration.scope + (u ? '#' + u : ''));
+    if (u) c.postMessage({ buka: u });
+    return c.focus();
+  }));
+});
+self.addEventListener('message', function (e) {
+  if (e.data && e.data.tanya === 'versi' && e.ports && e.ports[0]) e.ports[0].postMessage({ versi: VERSI });
 });
