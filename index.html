@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- Kalau isi skrip di berkas ini diubah, sidik sha256 di bawah harus dihitung ulang (alat/patch13b.py) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-FWu514hDdnvw22pykJiFw2SOI5M27mvBDsRoZ6jEeMI=' 'sha256-KxVp1qYSl1BaUEtxx3978pqW4cWjaChUDopF6Ax2AcY=' 'sha256-iUdfPzCWPem6lC8G2BVMhKomEXYhoOKWsCX+XKy/ihM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://*.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0a1020" media="(prefers-color-scheme: dark)">
@@ -511,13 +514,17 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
    - Kalau dihubungkan ke Google Sheet, setiap perubahan dikirim lewat antrean dan perubahan HP lain diambil tiap beberapa detik. */
 (function () {
   'use strict';
-  var APP_VERSI = 'v12'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
+  // Dibuka di dalam bingkai situs lain (clickjacking): jangan tampilkan dan jangan jalankan apa pun
+  if (window.self !== window.top) { document.documentElement.textContent = ''; window.__bingkai = true; return; }
+  var APP_VERSI = 'v13'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
   var KEY = 'bukutitip.data.v1';
   var KEY_TERAKHIR = 'bukutitip.cadangan.terakhir';
   var KEY_CFG = 'bukutitip.sync.cfg';
   var KEY_OUT = 'bukutitip.sync.outbox';
+  var KEY_ASAL = 'bukutitip.sync.asal'; // alamat Sheet asal data di HP ini
   var COLL = ['warung', 'hpp', 'titipan', 'pengeluaran', 'karyawan', 'target', 'jadwal'];
   var SKRIP_KINI = 10; // skrip paling lama yang masih cukup untuk semua menu. Skrip v11 hanya menambah kunci bagian warung
+  var SKRIP_AMAN = 13; // skrip dengan kode pemilik ber-hash dan pemeriksaan kiriman sales
   var store = {};
   var listeners = {};
   COLL.forEach(function (c) { store[c] = {}; listeners[c] = []; });
@@ -533,8 +540,10 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     return '{' + Object.keys(o).sort().map(function (k) { return JSON.stringify(k) + ':' + sig(o[k]); }).join(',') + '}';
   }
 
+  var rawData = null, rawAntre = null; // isi simpanan HP yang terakhir dibaca atau ditulis jendela ini
   function load() {
     var raw = lsGet(KEY);
+    rawData = raw;
     if (!raw) return;
     try {
       var o = JSON.parse(raw);
@@ -543,8 +552,16 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
       lsSet(KEY + '.rusak', raw); // simpan salinan supaya tidak hilang kalau berkas rusak
     }
   }
-  function save() { return lsSet(KEY, JSON.stringify(store)); }
+  function save() { var r = JSON.stringify(store), ok = lsSet(KEY, r); if (ok) rawData = r; return ok; }
   load();
+  /* Aplikasi bisa terbuka di dua jendela (Chrome dan ikon layar utama) dengan simpanan yang sama. Sebelum menulis, perubahan
+     dari jendela lain dibaca dulu supaya tidak tertimpa. Mengembalikan true kalau ada yang berubah. */
+  function segarkan() {
+    var r = lsGet(KEY);
+    if (!r || r === rawData) return false;
+    load(); COLL.forEach(notify);
+    return true;
+  }
 
   function newId() {
     var a = new Uint8Array(10), s = '';
@@ -572,17 +589,46 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   if (cfg && (typeof cfg.u !== 'string' || typeof cfg.k !== 'string')) cfg = null;
   // Setelah aplikasi diperbarui, semua data ditarik ulang sekali: versi lama membuang isian dan tab yang belum dikenalnya
   if (cfg && cfg.app !== APP_VERSI) { cfg.app = APP_VERSI; cfg.ulang = true; saveCfg(); }
-  var outbox = readJson(KEY_OUT);              // [{c, id, op, data, seq}]
-  if (!Array.isArray(outbox)) outbox = [];
-  var seq = 0;
-  outbox.forEach(function (o) { if (o.seq > seq) seq = o.seq; });
+  var outbox = [];                             // [{c, id, op, data, seq}], seq = penanda unik tiap perubahan
+  function muatOut() {
+    var r = lsGet(KEY_OUT);
+    if (r === rawAntre) return;
+    rawAntre = r;
+    outbox = readJson(KEY_OUT);
+    if (!Array.isArray(outbox)) outbox = [];
+  }
+  muatOut();
   var state = cfg ? 'sync' : 'mati';           // mati | sync | ok | offline | gagal | kode
   var detail = '', lastOk = null, failCount = 0, nextTry = 0, busy = false;
   var pollMs = 8000, loopTimer = 0, flushTimer = 0, lastKey = '';
   var api = null;
 
   function saveCfg() { if (cfg) lsSet(KEY_CFG, JSON.stringify(cfg)); else lsDel(KEY_CFG); }
-  function saveOut() { if (outbox.length) lsSet(KEY_OUT, JSON.stringify(outbox)); else lsDel(KEY_OUT); }
+  function saveOut() {
+    if (!outbox.length) { lsDel(KEY_OUT); rawAntre = null; return; }
+    var r = JSON.stringify(outbox);
+    if (lsSet(KEY_OUT, r)) rawAntre = r;
+  }
+  /* Catatan yang belum terkirim tidak dibuang saat sambungan diputus atau kodenya diganti. Disimpan bersama pemiliknya, lalu dikirim
+     begitu HP ini dipasang lagi untuk orang yang sama. */
+  var KEY_TITIP = 'bukutitip.sync.antre-simpan';
+  function pemilikAntre(c) { return c.u + '|' + peranDari(c.peran) + '|' + (c.aku ? c.aku.id : ''); }
+  function simpanAntre() {
+    muatOut();
+    if (!cfg || !outbox.length) return;
+    var o = readJson(KEY_TITIP) || {}, k = pemilikAntre(cfg), baru = {};
+    outbox.forEach(function (x) { baru[x.c + '/' + x.id] = 1; });
+    o[k] = (Array.isArray(o[k]) ? o[k] : []).filter(function (x) { return !baru[x.c + '/' + x.id]; }).concat(outbox);
+    lsSet(KEY_TITIP, JSON.stringify(o));
+  }
+  function ambilAntre(c) {
+    var o = readJson(KEY_TITIP) || {}, k = pemilikAntre(c), list = Array.isArray(o[k]) ? o[k] : [];
+    delete o[k];
+    // Isi terbaru di HP yang dikirim, siapa tahu catatannya diubah lagi selama sambungan terputus
+    list = list.filter(function (x) { return x.op !== 'set' || Object.prototype.hasOwnProperty.call(store[x.c] || {}, x.id); });
+    list.forEach(function (x) { if (x.op === 'set') x.data = clone(store[x.c][x.id]); });
+    return { list: list, selesai: function () { if (Object.keys(o).length) lsSet(KEY_TITIP, JSON.stringify(o)); else lsDel(KEY_TITIP); } };
+  }
   function emit() {
     var key = state + '|' + outbox.length + '|' + detail + '|' + fotoTeks() + '|' + (cfg ? '1' + (cfg.skrip || '') : '0') + '|' + (cfg && cfg.peran || '') + '|' + (cfg && cfg.aku ? cfg.aku.id + ':' + cfg.aku.komisi : '');
     if (key === lastKey) return;
@@ -610,8 +656,9 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     if (!cfg || !list.length) return;
     var keys = {};
     list.forEach(function (x) { keys[x.c + '/' + x.id] = 1; });
+    muatOut();
     outbox = outbox.filter(function (o) { return !keys[o.c + '/' + o.id]; });
-    list.forEach(function (x) { outbox.push({ c: x.c, id: x.id, op: x.op, data: x.op === 'set' ? clone(x.data) : undefined, seq: ++seq }); });
+    list.forEach(function (x) { outbox.push({ c: x.c, id: x.id, op: x.op, data: x.op === 'set' ? clone(x.data) : undefined, seq: newId() }); });
     saveOut(); emit(); scheduleFlush(400);
   }
   function scheduleFlush(ms) {
@@ -637,7 +684,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
       try { res = JSON.parse(txt); } catch (e) { throw new Error('Balasan bukan dari skrip Buku Titip. Periksa alamat web app dan pastikan akses diatur "Siapa saja".'); }
       if (!res || !res.ok) {
         var er = new Error(res && res.error === 'kode' ? 'Kode akses salah.' : 'Server: ' + ((res && (res.pesan || res.error)) || 'gagal'));
-        if (res && res.error === 'kode') er.kode = true;
+        if (res && res.error === 'kode') { er.kode = true; er.nonaktif = !!res.nonaktif; }
         er.code = String((res && res.error) || '');
         throw er;
       }
@@ -645,10 +692,29 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     });
   }
 
+  function ditolakKode(err) {
+    if (cfg) { cfg.stop = true; if (err.nonaktif && peranDari(cfg.peran) !== 'pemilik') bersihkanHP(); saveCfg(); }
+    setState('kode', err.nonaktif ? 'Akunmu dinonaktifkan pemilik. Data usaha di HP ini sudah dibersihkan.' : 'Kode akses salah atau sudah diganti pemilik.');
+  }
+  /* Karyawan dinonaktifkan: data usaha dihapus dari HP-nya. Catatan yang belum terkirim dan foto yang masih antre disimpan,
+     dan semuanya ditarik ulang kalau ia diaktifkan lagi. */
+  function bersihkanHP() {
+    muatOut();
+    var baru = {}, ada = false;
+    COLL.forEach(function (c) { baru[c] = {}; });
+    outbox.forEach(function (o) { if (o.op === 'set' && baru[o.c]) baru[o.c][o.id] = clone(o.data); });
+    COLL.forEach(function (c) { if (Object.keys(store[c] || {}).length !== Object.keys(baru[c]).length) ada = true; });
+    lsDel(KEY + '.sebelum-pulih'); lsDel(KEY + '.rusak');
+    if (!ada) return;
+    store = baru; save(); cfg.lastTs = 0; cfg.lastVer = null;
+    memFoto = {}; urutMem = [];
+    idb('gambar', 'readwrite', function (o) { return o.clear(); });
+    COLL.forEach(notify);
+  }
   function gagal(err) {
     failCount++;
     nextTry = Date.now() + Math.min(60000, 3000 * failCount);
-    if (err && err.kode) { if (cfg) { cfg.stop = true; saveCfg(); } setState('kode', 'Kode akses salah atau sudah diganti pemilik.'); return; }
+    if (err && err.kode) { ditolakKode(err); return; }
     var off = typeof navigator !== 'undefined' && navigator.onLine === false;
     setState(off ? 'offline' : 'gagal', (err && err.message) || 'Gagal terhubung.');
   }
@@ -657,6 +723,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     var touched = {};
     docs.forEach(function (x) {
       serverKeys[x.c + '/' + x.id] = 1;
+      if (x.id in Object.prototype) return;
       if (COLL.indexOf(x.c) < 0 || pending(x.c, x.id)) return; // perubahan di HP ini yang belum terkirim menang dulu
       ensure(x.c);
       var ada = Object.prototype.hasOwnProperty.call(store[x.c], x.id);
@@ -672,6 +739,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   function syncOnce() {
     if (!cfg || cfg.stop || busy) return Promise.resolve();
     busy = true;
+    segarkan(); muatOut();
     if (state !== 'ok') setState('sync');
     var sent = outbox.slice(0, 100);
     var first = !cfg.lastTs, ulang = !!cfg.ulang, penuh = first || !!cfg.full || ulang;
@@ -679,14 +747,16 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     return post(body).then(function (res) {
       var sentSeq = {};
       sent.forEach(function (o) { sentSeq[o.c + '/' + o.id] = o.seq; });
+      segarkan(); muatOut(); // jendela lain mungkin mencatat sesuatu selama menunggu balasan
       outbox = outbox.filter(function (o) { return sentSeq[o.c + '/' + o.id] !== o.seq; });
       var serverKeys = {};
       var touched = terapkanDariServer(res.docs || [], serverKeys);
       var lagi = false;
       if (ulang) cfg.ulang = false; // sebelum ambilPeran: kalau skripnya ternyata baru berganti, tarik ulang sekali lagi
       ambilPeran(res);
-      if (penuh && cfg.peran === 'sales') ['target', 'jadwal'].forEach(function (c) {
-        // Target yang sudah dipindah ke orang lain tidak ikut di tarikan penuh, jadi dibuang dari HP ini
+      if (penuh && cfg.peran !== 'pemilik') { lsDel(KEY + '.sebelum-pulih'); lsDel(KEY + '.rusak'); }
+      if (penuh && cfg.peran !== 'pemilik') (cfg.peran === 'sales' ? ['target', 'jadwal', 'karyawan', 'hpp', 'pengeluaran'] : ['karyawan']).forEach(function (c) {
+        // Target yang sudah dipindah ke orang lain, dan sisa data kalau HP ini dulu dipakai pemilik, tidak ikut di tarikan penuh: dibuang dari HP ini
         Object.keys(store[c]).forEach(function (id) { if (!serverKeys[c + '/' + id] && !pending(c, id)) { delete store[c][id]; touched[c] = 1; } });
       });
       var ditolak = 0, isiAneh = 0;
@@ -697,19 +767,21 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
         });
         cfg.full = true;
       } else { cfg.full = false; }
-      if (first && cfg.peran !== 'sales') {
-        // Sambungan pertama: data yang hanya ada di HP ini ikut dikirim ke Sheet
+      if (first) {
+        // Sambungan pertama: data yang hanya ada di HP ini ikut dikirim ke Sheet. Dari HP sales hanya warung dan rencengan.
         var naik = [];
-        COLL.forEach(function (c) {
+        // dan hanya kalau HP ini belum pernah tersambung, supaya catatan orang lain di HP yang sama tidak terkirim atas namanya.
+        var milikku = function (d) { return cfg.peran !== 'sales' || !d.oleh || (cfg.aku && d.oleh === cfg.aku.id); };
+        (cfg.peran === 'sales' ? (lsGet(KEY_ASAL) ? [] : ['warung', 'titipan']) : COLL).forEach(function (c) {
           if ((c === 'karyawan' && cfg.peran !== 'pemilik') || !dikenalSkrip(c)) return; // admin tidak mengelola karyawan
           Object.keys(store[c]).forEach(function (id) {
-            if (!serverKeys[c + '/' + id] && !pending(c, id)) naik.push({ c: c, id: id, op: 'set', data: store[c][id] });
+            if (!serverKeys[c + '/' + id] && !pending(c, id) && milikku(store[c][id])) naik.push({ c: c, id: id, op: 'set', data: store[c][id] });
           });
         });
         if (naik.length) { enqueueMany(naik); lagi = true; }
       }
       if (Object.keys(touched).length) save();
-      cfg.lastTs = res.ts; cfg.lastVer = res.ver; saveCfg(); saveOut();
+      cfg.lastTs = res.ts; cfg.lastVer = res.ver; saveCfg(); saveOut(); lsSet(KEY_ASAL, cfg.u);
       Object.keys(touched).forEach(notify);
       busy = false; failCount = 0; nextTry = 0; lastOk = Date.now();
       setState('ok');
@@ -722,9 +794,10 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   }
 
   function tick() {
-    if (!cfg || cfg.stop || busy) return;
+    if (!cfg || busy) return;
     if (typeof document !== 'undefined' && document.hidden) return;
     if (Date.now() < nextTry) return;
+    if (cfg.stop) { cobaKodeLagi(); return; }
     if (outbox.length) { syncOnce(); return; }
     busy = true;
     post({ a: 'ver' }).then(function (res) {
@@ -734,7 +807,13 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
       else { if (state !== 'ok') setState('ok'); kirimFoto(); }
     }, function (err) { busy = false; gagal(err); });
   }
-  function startLoop() { stopLoop(); if (cfg && !cfg.stop) loopTimer = setInterval(tick, pollMs); }
+  /* Kode yang sempat ditolak (misalnya karyawan dinonaktifkan sebentar) dicoba lagi tiap 2 menit selama aplikasi terbuka */
+  function cobaKodeLagi() {
+    busy = true;
+    post({ a: 'ver' }).then(function () { busy = false; if (!cfg) return; cfg.stop = false; saveCfg(); failCount = 0; syncOnce(); },
+      function (e) { busy = false; nextTry = Date.now() + 120000; if (e && e.kode) ditolakKode(e); });
+  }
+  function startLoop() { stopLoop(); if (cfg) loopTimer = setInterval(tick, pollMs); }
   function stopLoop() { if (loopTimer) { clearInterval(loopTimer); loopTimer = 0; } }
 
   /* ================= Foto warung (v9) =================
@@ -782,7 +861,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     var n = nAntreFoto();
     if (!cfg || !n) return '';
     var t = n + ' foto warung menunggu dikirim ke Google Drive.';
-    if (cfg.skrip && cfg.skrip < SKRIP_FOTO) t += ' Foto baru terkirim setelah skrip di Google Sheet diperbarui ke v11.';
+    if (cfg.skrip && cfg.skrip < SKRIP_FOTO) t += ' Foto baru terkirim setelah skrip di Google Sheet diperbarui ke v13.';
     else if (fotoMasalah === 'drive') t += ' Skrip di Google Sheet belum diberi izin Google Drive. Pemilik perlu menjalankan fungsi izinkanFoto di Apps Script.';
     return t;
   }
@@ -882,21 +961,32 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     cepat: function (wid, id) { return antreFoto[wid] ? antreFoto[wid].d : (id && memFoto[id]) || null; }
   };
 
-  function sambungkan(u, k) {
+  function adaData() { return COLL.some(function (c) { return Object.keys(store[c] || {}).length > 0; }); }
+  /* Data di HP ini milik Sheet lain? Menyambung ke alamat baru berarti menyerahkan semua data itu, jadi harus ditanyakan dulu. */
+  function sheetLain(u) { var asal = cfg ? cfg.u : lsGet(KEY_ASAL); return !!asal && asal !== u && adaData(); }
+  function sambungkan(u, k, yakin) {
     u = String(u || '').replace(/\s+/g, '');
     k = String(k || '').trim();
     if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(u)) return Promise.reject(new Error('Alamat web app harus diawali https://script.google.com/ dan berakhiran /exec.'));
     if (!k) return Promise.reject(new Error('Isi kode akses.'));
+    if (sheetLain(u) && !yakin) {
+      var eb = new Error('Hati-hati: kode ini menuju Google Sheet LAIN, bukan Sheet yang dipakai HP ini. Kalau dilanjutkan, semua data di HP ini dikirim ke sana. Lanjutkan hanya kalau kamu sendiri yang membuat Sheet barunya.');
+      eb.code = 'sheet-lain';
+      return Promise.reject(eb);
+    }
     return post({ a: 'ping' }, { u: u, k: k }).then(function (pr) {
+      simpanAntre(); // sambungan sebelumnya, kalau ada
       cfg = { u: u, k: k, lastTs: 0, peran: peranDari(pr.peran), aku: null, app: APP_VERSI, skrip: Number(pr.skrip) || 8 };
       if (cfg.peran !== 'pemilik' && pr.aku) cfg.aku = akuDari(pr.aku);
-      outbox = []; saveOut(); saveCfg();
+      var lama = ambilAntre(cfg);
+      outbox = lama.list; saveOut(); saveCfg(); lama.selesai();
       failCount = 0; nextTry = 0; busy = false;
       setState('sync'); startLoop();
       return syncOnce();
     });
   }
   function putuskan() {
+    simpanAntre();
     cfg = null; outbox = []; saveCfg(); saveOut(); stopLoop(); clearTimeout(flushTimer);
     failCount = 0; nextTry = 0; busy = false;
     setState('mati');
@@ -940,6 +1030,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     return {
       id: id, path: c + '/' + id,
       set: function (d) {
+        segarkan();
         var had = Object.prototype.hasOwnProperty.call(store[c], id), prev = store[c][id];
         store[c][id] = clone(d);
         if (!save()) { if (had) store[c][id] = prev; else delete store[c][id]; return failFull(); }
@@ -948,6 +1039,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
         return Promise.resolve();
       },
       delete: function () {
+        segarkan();
         var had = Object.prototype.hasOwnProperty.call(store[c], id), prev = store[c][id];
         delete store[c][id];
         if (!save()) { if (had) store[c][id] = prev; return failFull(); }
@@ -1028,7 +1120,9 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     return o;
   }
   function exportJson() {
-    return JSON.stringify({ aplikasi: 'buku-titip-mainan', versi: 1, dibuat: new Date().toISOString(), data: clone(store) }, null, 1);
+    var d = clone(store);
+    Object.keys(d.karyawan || {}).forEach(function (id) { if (d.karyawan[id]) delete d.karyawan[id].kode; }); // berkas cadangan sering dikirim lewat chat
+    return JSON.stringify({ aplikasi: 'buku-titip-mainan', versi: 1, dibuat: new Date().toISOString(), data: d }, null, 1);
   }
   function parseBackup(text) {
     var o;
@@ -1042,7 +1136,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
       if (col === undefined && (c === 'karyawan' || c === 'target' || c === 'jadwal')) { out[c] = null; return; } // cadangan lama belum punya ini: yang sekarang tidak disentuh
       if (col && typeof col === 'object' && !Array.isArray(col)) {
         Object.keys(col).forEach(function (id) {
-          if (col[id] && typeof col[id] === 'object') { out[c][id] = col[id]; any = true; }
+          if (col[id] && typeof col[id] === 'object' && !(id in Object.prototype)) { out[c][id] = col[id]; any = true; }
         });
       }
     });
@@ -1055,6 +1149,8 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     var prev = store;
     store = {};
     COLL.forEach(function (c) { store[c] = data[c] === null ? clone(prev[c] || {}) : clone(data[c]); });
+    // Cadangan tidak memuat kode karyawan: kode yang sedang berlaku dipertahankan
+    Object.keys(store.karyawan).forEach(function (id) { var p = (prev.karyawan || {})[id]; if (!store.karyawan[id].kode && p && p.kode) store.karyawan[id].kode = p.kode; });
     if (!save()) { store = prev; return false; }
     if (cfg) {
       var list = [];
@@ -1082,8 +1178,14 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   function textInput(h, ph) {
     return h('input', { type: 'text', class: 'inp', placeholder: ph || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   }
+  /* Kotak kode: isinya ditutup titik-titik sampai diminta, supaya tidak ikut terfoto di tangkapan layar */
+  function kotakKode(h, input) {
+    input.type = 'password'; input.setAttribute('autocomplete', 'off');
+    var b = h('button', { type: 'button', class: 'btn sm', onclick: function () { var buka = input.type === 'password'; input.type = buka ? 'text' : 'password'; b.textContent = buka ? 'Tutup kode' : 'Lihat kode'; } }, 'Lihat kode');
+    return h('div', { style: 'display:flex;flex-direction:column;gap:8px;align-items:flex-start' }, input, b);
+  }
   function salin(text, toast, pesan, inputEl) {
-    function cadangan() { if (inputEl) { inputEl.focus(); inputEl.select(); } toast('Tekan dan tahan teksnya, lalu pilih Salin.'); }
+    function cadangan() { if (inputEl) { inputEl.type = 'text'; inputEl.focus(); inputEl.select(); } toast('Tekan dan tahan teksnya, lalu pilih Salin.'); }
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { toast(pesan); }, cadangan);
       else cadangan();
@@ -1102,10 +1204,12 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
 
       var inU = textInput(h, 'https://script.google.com/macros/s/.../exec');
       var inK = textInput(h, 'Kode akses dari skrip');
+      var yakinU = ''; // alamat Sheet lain yang sudah diperingatkan
       var bHub = h('button', { type: 'button', class: 'btn primary', onclick: function () {
         hideErr(); bHub.disabled = true; bHub.textContent = 'Menghubungkan…';
-        sambungkan(inU.value, inK.value).then(function () { toast('Tersambung ke Google Sheet.'); }, function (e) {
-          bHub.disabled = false; bHub.textContent = 'Hubungkan'; showErr(e.message || 'Gagal terhubung.');
+        sambungkan(inU.value, inK.value, !!yakinU && yakinU === inU.value).then(function () { toast('Tersambung ke Google Sheet.'); }, function (e) {
+          yakinU = e.code === 'sheet-lain' ? inU.value : '';
+          bHub.disabled = false; bHub.textContent = yakinU ? 'Tetap pindah ke Sheet lain' : 'Hubungkan'; showErr(e.message || 'Gagal terhubung.');
         });
       } }, 'Hubungkan');
       sec.appendChild(h('div', { class: 'box', style: 'margin-top:12px;display:flex;flex-direction:column;gap:12px' },
@@ -1120,8 +1224,9 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
         var p = bacaPasang(inP.value);
         if (!p) { showErr('Kode pasang tidak dikenali. Salin lagi utuh dari pemilik, termasuk huruf "bt1." di depannya.'); return; }
         bPas.disabled = true; bPas.textContent = 'Memasang…';
-        sambungkan(p.u, p.k).then(function () { toast('Tersambung ke Google Sheet.'); }, function (e) {
-          bPas.disabled = false; bPas.textContent = 'Pasang'; showErr(e.message || 'Gagal terhubung.');
+        sambungkan(p.u, p.k, !!yakinU && yakinU === p.u).then(function () { toast('Tersambung ke Google Sheet.'); }, function (e) {
+          yakinU = e.code === 'sheet-lain' ? p.u : '';
+          bPas.disabled = false; bPas.textContent = yakinU ? 'Tetap pindah ke Sheet lain' : 'Pasang'; showErr(e.message || 'Gagal terhubung.');
         });
       } }, 'Pasang');
       sec.appendChild(h('div', { class: 'box', style: 'margin-top:12px;display:flex;flex-direction:column;gap:12px' },
@@ -1138,11 +1243,13 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     var teks = st.text;
     if (state === 'ok' && !outbox.length) teks = 'Tersinkron' + (lastOk ? ' (' + jam(lastOk) + ')' : '');
     line.appendChild(h('b', null, teks));
-    if (detail && state !== 'ok') line.appendChild(document.createTextNode('. ' + detail));
+    if (detail && state !== 'ok') line.appendChild(document.createTextNode('. ' + detail.replace(/\.$/, '')));
     if (outbox.length) line.appendChild(document.createTextNode('. ' + outbox.length + ' perubahan menunggu dikirim.'));
     sec.appendChild(line);
     if (Number(cfg.skrip) < SKRIP_KINI) sec.appendChild(h('div', { class: 'alert', style: 'margin-bottom:8px' }, h('span', { class: 'g', 'aria-hidden': 'true' }, '!'),
-      h('div', null, h('b', null, 'Skrip di Google Sheet masih versi lama. '), 'Pencatatan tetap jalan, tetapi target harian dan sales menukar baru aktif setelah skrip v11 ditempel di Apps Script.' + (Number(cfg.skrip) < SKRIP_FOTO ? ' Foto warung juga menunggu skrip itu.' : ''))));
+      h('div', null, h('b', null, 'Skrip di Google Sheet masih versi lama. '), 'Pencatatan tetap jalan, tetapi target harian dan sales menukar baru aktif setelah skrip v13 ditempel di Apps Script.' + (Number(cfg.skrip) < SKRIP_FOTO ? ' Foto warung juga menunggu skrip itu.' : ''))));
+    if (Number(cfg.skrip) >= SKRIP_KINI && Number(cfg.skrip) < SKRIP_AMAN) sec.appendChild(h('div', { class: 'alert', style: 'margin-bottom:8px' }, h('span', { class: 'g', 'aria-hidden': 'true' }, '!'),
+      h('div', null, h('b', null, 'Pengamanan server belum aktif. '), 'Tempel skrip v13 di Apps Script supaya kode pemilik diganti baru dan kiriman palsu ditolak.')));
     if (fotoTeks()) sec.appendChild(h('p', { class: 'note' }, fotoTeks()));
     sec.appendChild(h('div', { class: 'card-sub' }, 'Setiap perubahan di HP ini otomatis dikirim ke Google Sheet dan perubahan dari HP lain diambil tiap beberapa detik. Tanpa sinyal, perubahan antre dan terkirim saat online.'));
 
@@ -1153,8 +1260,8 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
       bSync.disabled = true; bSync.textContent = 'Menyinkronkan…';
       syncOnce().then(function () { bSync.disabled = false; bSync.textContent = 'Sinkron sekarang'; });
     } }, 'Sinkron sekarang');
-    var bSalin = h('button', { type: 'button', class: 'btn', onclick: function () { salin(kode, toast, 'Kode pasang disalin. Kirim hanya ke admin yang dipercaya.', kodeBox); } }, 'Salin kode admin');
-    var bTaut = h('button', { type: 'button', class: 'btn', onclick: function () { salin(tautanPasang(), toast, 'Tautan pasang disalin.', kodeBox); } }, 'Salin tautan admin');
+    var bSalin = h('button', { type: 'button', class: 'btn', onclick: function () { salin(kode, toast, 'Kode pemilik disalin. Pakai hanya di HP-mu sendiri.', kodeBox); } }, 'Salin kode pemilik');
+    var bTaut = h('button', { type: 'button', class: 'btn', onclick: function () { salin(tautanPasang(), toast, 'Tautan pemilik disalin. Pakai hanya di HP-mu sendiri.', kodeBox); } }, 'Salin tautan pemilik');
     var armed = false, tm = 0;
     var bPut = h('button', { type: 'button', class: 'btn danger', onclick: function () {
       if (!armed) {
@@ -1166,12 +1273,26 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     } }, 'Putuskan sambungan');
     sec.appendChild(h('div', { class: 'hero-actions' }, bSync, bSalin, bTaut));
     sec.appendChild(h('div', { class: 'box', style: 'margin-top:12px' },
-      h('h3', null, 'Kode pasang pemilik atau admin'),
-      h('p', { class: 'note' }, 'Pakai kode ini untuk HP-mu yang lain atau untuk admin yang menukar rencengan. Pemegang kode ini melihat semua data, termasuk laba dan biaya. Untuk sales, buat kode terpisah per orang di menu Karyawan.'),
-      h('div', { style: 'margin-top:8px' }, kodeBox)));
+      h('h3', null, 'Kode pasang pemilik'),
+      h('p', { class: 'note' }, 'Hanya untuk HP milikmu sendiri. Pemegang kode ini bisa melihat, mengubah, dan menghapus semua data. Jangan dikirim ke admin atau sales: buat kode terpisah per orang di menu Karyawan.'),
+      h('div', { style: 'margin-top:8px' }, kotakKode(h, kodeBox))));
     sec.appendChild(h('div', { class: 'hero-actions' }, bPut));
     sec.appendChild(err);
-    if (state === 'kode') showErr('Kode akses salah atau sudah diganti pemilik. Putuskan sambungan lalu hubungkan lagi dengan kode terbaru.');
+    if (state === 'kode') {
+      var inB = textInput(h, 'Tempel kode baru'), bB = h('button', { type: 'button', class: 'btn primary', onclick: function () {
+        hideErr();
+        var p = bacaPasang(inB.value);
+        if (p && p.u !== cfg.u) { showErr('Kode pasang ini menuju Google Sheet lain. Kalau memang mau pindah, putuskan sambungan dulu.'); return; }
+        bB.disabled = true; bB.textContent = 'Memeriksa…';
+        sambungkan(cfg.u, p ? p.k : inB.value).then(function () { toast('Kode baru dipakai. HP ini tersambung lagi.'); }, function (e) {
+          bB.disabled = false; bB.textContent = 'Pakai kode ini'; showErr(e.message || 'Gagal terhubung.');
+        });
+      } }, 'Pakai kode ini');
+      sec.insertBefore(h('div', { class: 'box', style: 'margin:12px 0;display:flex;flex-direction:column;gap:12px' },
+        h('h3', null, 'Kode akses sudah diganti'),
+        h('p', { class: 'note' }, 'Tempel kode pemilik yang baru, hasil menjalankan buatKodePemilik di Apps Script. Data dan catatan yang belum terkirim tetap aman.'),
+        fieldBox(h, 'Kode akses baru', inB), h('div', { class: 'hero-actions', style: 'margin-top:0' }, bB)), line.nextSibling);
+    }
     return sec;
   }
 
@@ -1284,7 +1405,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     var teks = st ? st.text : 'Belum tersambung';
     if (state === 'ok' && !outbox.length) teks = 'Tersinkron' + (lastOk ? ' (' + jam(lastOk) + ')' : '');
     var line = h('p', { class: 'note', style: 'margin-top:10px' }, h('b', null, teks));
-    if (detail && state !== 'ok') line.appendChild(document.createTextNode('. ' + detail));
+    if (detail && state !== 'ok') line.appendChild(document.createTextNode('. ' + detail.replace(/\.$/, '')));
     if (outbox.length) line.appendChild(document.createTextNode('. ' + outbox.length + ' perubahan menunggu dikirim.'));
     sec.appendChild(line);
     if (fotoTeks()) sec.appendChild(h('p', { class: 'note' }, fotoTeks()));
@@ -1307,7 +1428,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
       clearTimeout(tm); putuskan(); toast('Sambungan diputus.');
     } }, 'Putuskan sambungan');
     sec.appendChild(h('div', { class: 'hero-actions' }, bSync, bPut));
-    if (state === 'kode') sec.appendChild(h('div', { class: 'errbox', role: 'alert', style: 'margin-top:10px' }, 'Kode akses sudah tidak berlaku. Minta kode pasang baru ke pemilik, ketuk Putuskan sambungan, lalu pasang lagi.'));
+    if (state === 'kode') sec.appendChild(h('div', { class: 'errbox', role: 'alert', style: 'margin-top:10px' }, 'Kode akses sudah tidak berlaku. Minta kode pasang baru ke pemilik, ketuk Putuskan sambungan, lalu pasang lagi.' + (outbox.length ? ' Catatan yang belum terkirim tetap disimpan di HP ini dan dikirim setelah kode barumu dipasang.' : '')));
     return sec;
   }
 
@@ -1356,9 +1477,15 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   }
 
   window.addEventListener('storage', function (e) {
+    if (e.key === KEY_OUT) { muatOut(); emit(); return; }
+    if (e.key === KEY_CFG) { // disambungkan atau diputus dari jendela lain
+      var c = readJson(KEY_CFG);
+      if (!c) { cfg = null; stopLoop(); clearTimeout(flushTimer); muatOut(); setState('mati'); }
+      else if (!cfg || c.k !== cfg.k || c.u !== cfg.u) { cfg = c; muatOut(); setState('sync'); startLoop(); }
+      return;
+    }
     if (e.key !== KEY) return;
-    load();
-    COLL.forEach(notify);
+    segarkan();
   });
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {}); } catch (e) { /* abaikan */ }
 
@@ -1377,20 +1504,24 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   window.claude = { use: function (name) { return Promise.resolve(({ db: db, user: user, downloads: downloads })[name] || null); } };
   api = window.__lokal = {
     card: card, salesCard: salesCard, versiCard: versiCard, versi: APP_VERSI, status: status, onStatus: null, onNotice: null,
-    foto: foto, peran: peran, aku: aku, skrip: function () { return (cfg && Number(cfg.skrip)) || 0; }, jejak: jejak, log: log, kodePasangUntuk: kodePasangUntuk, tautanPasangUntuk: tautanPasangUntuk, salin: salin,
+    foto: foto, peran: peran, aku: aku, skrip: function () { return (cfg && Number(cfg.skrip)) || 0; }, jejak: jejak, log: log, kotakKode: kotakKode, kodePasangUntuk: kodePasangUntuk, tautanPasangUntuk: tautanPasangUntuk, salin: salin,
     exportJson: exportJson, parseBackup: parseBackup, applyBackup: applyBackup,
     sambungkan: sambungkan, putuskan: putuskan, syncNow: syncOnce, kodePasang: kodePasang, bacaPasang: bacaPasang,
     setPoll: function (ms) { pollMs = ms; startLoop(); },
     info: function () { return { state: state, antre: outbox.length, cfg: !!cfg, lastTs: cfg && cfg.lastTs }; }
   };
 
+  var tautan = null;
+  api.tautan = function () { return tautan ? { lain: sheetLain(tautan.u), sudah: !!cfg } : null; };
+  api.pakaiTautan = function () { var t = tautan; tautan = null; return t ? sambungkan(t.u, t.k) : Promise.reject(new Error('Tautan tidak ada.')); };
+  api.buangTautan = function () { tautan = null; };
   // Tautan pasang dari pemilik: https://.../#pasang=bt1.xxxx
   try {
     var mm = /[#&]pasang=([^&]+)/.exec(location.hash || '');
     if (mm) {
       var pp = bacaPasang(decodeURIComponent(mm[1]));
       if (window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search);
-      if (pp && (!cfg || cfg.u !== pp.u || cfg.k !== pp.k)) sambungkan(pp.u, pp.k).catch(function () { /* terlihat di menu Pengaturan */ });
+      if (pp && (!cfg || cfg.u !== pp.u || cfg.k !== pp.k)) tautan = pp; // ditanyakan dulu di layar, tidak langsung menyambung
     }
   } catch (e) { /* abaikan */ }
 
@@ -1400,6 +1531,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
 <script>
 (function () {
 "use strict";
+if (window.__bingkai) return;
 /* ===== Logika hitung (tanpa DOM) ===== */
 var KELAS = [3000, 5000];
 /* Pilihan mainan Rp5.000 disembunyikan sejak v11 (keputusan pemilik). Hitungan, struktur data, dan cadangan tetap mengenal Rp5.000.
@@ -2235,7 +2367,7 @@ function toast(msg) {
   toast.tm = setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 3600);
 }
 function goTab(key) {
-  if (location.hash.replace('#', '') === key) { S.tab = key; render(); } else { location.hash = key; }
+  if (location.hash.replace('#', '') === key) { S.tab = key; render(); } else if (langkahForm()) { location.replace('#' + key); } else { location.hash = key; }
 }
 
 /* ===== Filter periode ===== */
@@ -4415,8 +4547,22 @@ function openRincian() {
 }
 /* ===== Lembar form (sheet) ===== */
 var sheetState = null;
+/* Selama form terbuka ada satu langkah riwayat tambahan, jadi tombol kembali HP menutup form dan tidak memindah halaman di belakangnya. */
+var mundurSendiri = false;
+function langkahForm() { try { return !!(history.state && history.state.form); } catch (e) { return false; } }
+function pasangLangkah() { if (!langkahForm()) { try { history.pushState({ form: 1 }, '', location.href); } catch (e) { /* abaikan */ } } }
+function lepasLangkah() { // ditunda sebentar: sering form berikutnya langsung dibuka dan memakai langkah yang sama
+  setTimeout(function () { if (!sheetState && !mundurSendiri && langkahForm()) { mundurSendiri = true; history.back(); } }, 0);
+}
+window.addEventListener('popstate', function () {
+  if (mundurSendiri) { mundurSendiri = false; if (sheetState) pasangLangkah(); return; }
+  if (langkahForm()) return;
+  closeSheet();
+});
+if (langkahForm()) { try { history.replaceState(null, '', location.href); } catch (e) { /* abaikan */ } } // aplikasi dimuat ulang saat form terbuka
 function closeSheet() {
   if (!sheetState) return;
+  lepasLangkah();
   var st = sheetState;
   sheetState = null;
   document.removeEventListener('keydown', st.onKey, true);
@@ -4473,6 +4619,7 @@ function openSheet(title, buildBody, buildFoot) {
   };
   document.addEventListener('keydown', sheetState.onKey, true);
   document.documentElement.style.overflow = 'hidden';
+  pasangLangkah();
   $('sheetRoot').appendChild(ov);
   buildBody(body, api);
   buildFoot(foot, api);
@@ -4489,10 +4636,33 @@ function fieldEl(label, input, hint, inputEl) {
 }
 function moneyWrap(input) { return h('div', { class: 'money' }, input); }
 function mkNum(val, ph) {
-  return h('input', { type: 'number', inputmode: 'numeric', min: '0', step: '1', class: 'inp', placeholder: ph || '0', value: (val === undefined || val === null || val === '') ? null : val });
+  var el = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '15', class: 'inp angka', placeholder: ph || '0' });
+  isiAngka(el, val);
+  el.addEventListener('input', function (e) {
+    // Angka tempelan seperti "Rp100.000,00": sen di belakang dibuang dulu
+    var t = e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText' ? el.value.replace(/[.,]\d{1,2}\s*$/, '') : el.value;
+    var kanan = 0;
+    try { kanan = el.value.slice(el.selectionEnd).replace(/\D/g, '').length; } catch (x) { kanan = 0; }
+    var baru = titikRibu(t);
+    if (baru === el.value) return;
+    el.value = baru;
+    // Kursor tetap di antara angka yang sama walau titiknya bergeser
+    var p = baru.length;
+    while (kanan > 0 && p > 0) { p--; if (/\d/.test(baru.charAt(p))) kanan--; }
+    try { if (document.activeElement === el) el.setSelectionRange(p, p); } catch (x) { /* abaikan */ }
+  });
+  return el;
 }
-function ni(el) { var v = Number(el.value); return isFinite(v) && v > 0 ? Math.round(v) : 0; }
-function nf(el) { var v = Number(el.value); return isFinite(v) && v > 0 ? v : 0; }
+/* Isian angka selalu bilangan bulat dan tampil dengan titik ribuan: ketik 100000 atau 100.000 hasilnya sama, 100.000 */
+function titikRibu(t) { var d = String(t).replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 12); return d.replace(/\B(?=(\d{3})+$)/g, '.'); }
+function isiAngka(el, v) { el.value = v === undefined || v === null || v === '' ? '' : titikRibu(Math.max(0, Math.round(num(v)))); }
+function ni(el) { return Number(String(el.value).replace(/\D/g, '')) || 0; }
+/* Catatan hanya untuk yang sudah terjadi, jadi tanggalnya paling akhir hari ini */
+function cekTanggal(el, err, apa) {
+  var bad = isYMD(el.value) && el.value > localToday();
+  if (bad) err.push(apa + ' ' + fmtDate(el.value) + ' belum terjadi. Pilih hari ini atau sebelumnya.');
+  markBad(el, bad);
+}
 function markBad(el, bad) { if (bad) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid'); }
 function writeFail(api, e) {
   if (e && (e.code === 'invalid_argument' || e.code === 'revoked')) {
@@ -4554,7 +4724,7 @@ function deleteButton(foot, api, coll, id, doneMsg, note) {
 /* ===== Pembantu form rencengan ===== */
 function stepper(input, min) {
   function bump(d) {
-    input.value = String(Math.max(min, ni(input) + d));
+    isiAngka(input, Math.max(min, ni(input) + d));
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
   return h('div', { class: 'stepper' },
@@ -4796,6 +4966,7 @@ function openTitip(opts) {
       computeModel();
       var mm = S.model, c = calc(), err = [];
       if (!isYMD(f.tgl.value)) err.push('Tanggal belum diisi.');
+      cekTanggal(f.tgl, err, 'Tanggal titip');
       if (!f.war.value) err.push('Pilih warung.');
       if (c.renc < 1) { err.push('Isi jumlah rencengan, minimal 1.'); markBad(f.renc, true); }
       else if (c.bad) {
@@ -4884,7 +5055,7 @@ function openAmbil(opts) {
   var sumBox = h('div', { class: 'sumrows' });
   var labaHint = h('div', { class: 'hint', 'aria-live': 'polite' });
   var diff = h('div', { class: 'hint', 'aria-live': 'polite' });
-  var pasBtn = h('button', { type: 'button', class: 'btn', onclick: function () { f.setoran.value = String(calc().pend); refresh(); } }, 'Sama dengan hitungan');
+  var pasBtn = h('button', { type: 'button', class: 'btn', onclick: function () { isiAngka(f.setoran, calc().pend); refresh(); } }, 'Sama dengan hitungan');
   var autoBtn = h('button', { type: 'button', class: 'btn sm', hidden: true, onclick: function () { touched.bagian = 0; refresh(); } }, 'Pakai hitungan otomatis');
 
   function cur() { return edit || findBy(list, f.sel.value) || list[0]; }
@@ -4904,7 +5075,7 @@ function openAmbil(opts) {
   if (edit) {
     var fee0 = feeFor(m.wMap[edit.warungId], edit.kelas);
     touched.bagian = edit.bagian !== edit.terjual * fee0 ? 1 : 0;
-    f.bagian.value = String(edit.bagian);
+    isiAngka(f.bagian, edit.bagian);
   }
   function calc() {
     var t = cur();
@@ -4915,7 +5086,7 @@ function openAmbil(opts) {
     var o = { t: t, si: si, ru: ru, terjual: terjual, tj: tj, fee: fee, bad: terjual < 0 };
     o.omzet = tj * t.kelas;
     o.saran = tj * fee;
-    if (!touched.bagian) f.bagian.value = String(o.saran);
+    if (!touched.bagian) isiAngka(f.bagian, o.saran);
     o.bagian = ni(f.bagian);
     o.pend = o.omzet - o.bagian;
     // HPP dihitung per belanja asal mainan: sisa, rusak, dan terjual dibagi ke tiap lapis (lihat bagiLapis)
@@ -4985,7 +5156,7 @@ function openAmbil(opts) {
   f.setoran.addEventListener('input', refresh);
   f.tgl.addEventListener('change', function () { drawTarget(); refresh(); });
 
-  var undoBtn = null;
+  var undoBtn = null, yakin = '';
   if (edit) {
     var armed = false, tm = 0;
     undoBtn = h('button', { type: 'button', class: 'btn sm', 'data-keeperr': true }, 'Batalkan pengambilan');
@@ -5043,6 +5214,7 @@ function openAmbil(opts) {
       var c = calc(), t = c.t, err = [];
       if (!isYMD(f.tgl.value)) err.push('Tanggal ambil belum diisi.');
       else if (f.tgl.value < t.tanggalTitip) err.push('Tanggal ambil tidak boleh lebih awal dari tanggal titip (' + fmtDate(t.tanggalTitip) + ').');
+      cekTanggal(f.tgl, err, 'Tanggal ambil');
       if (f.sisa.value === '') { err.push('Isi sisa mainan. Isi 0 kalau semuanya sudah terjual.'); markBad(f.sisa, true); }
       else if (c.bad) err.push('Sisa dan rusak lebih banyak dari yang dititip (' + fmtNum(t.pcs) + ' pcs).');
       if (c.bagian > c.omzet) { err.push('Bagian warung tidak boleh lebih besar dari omzet.'); markBad(f.bagian, true); }
@@ -5057,6 +5229,13 @@ function openAmbil(opts) {
         if (!lok.nilai()) err.push(teksLokasiKurang(lok));
       }
       if (err.length) { api.setErrors(err); return; }
+      // Setoran lebih dari hitungan, atau kurang dari separuhnya, sering salah ketik nol: minta ditekan sekali lagi. Uang 0 tidak ditanya.
+      var st = ni(f.setoran), beda = st > c.pend ? 'lebih ' + rp(st - c.pend) + ' dari hitungan' : st > 0 && st * 2 < c.pend ? 'kurang ' + rp(c.pend - st) + ' dari hitungan' : '';
+      if (beda && yakin !== st + '/' + c.pend) {
+        yakin = st + '/' + c.pend;
+        api.setErrors(['Setoran ' + rp(st) + ' ' + beda + ' (' + rp(c.pend) + '). Kalau memang benar, ketuk Simpan sekali lagi.']);
+        return;
+      }
       api.setErrors([]);
       var base = Object.assign({}, t.raw);
       delete base.id;
@@ -5151,6 +5330,7 @@ function openHpp(opts) {
     var save = h('button', { type: 'button', class: 'btn primary', onclick: function () {
       var err = [];
       if (!isYMD(f.tgl.value)) err.push('Tanggal belum diisi.');
+      cekTanggal(f.tgl, err, 'Tanggal belanja');
       if (ni(f.belanja) + ni(f.bahan) <= 0) err.push('Isi belanja mainan atau bahan produksi.');
       if (ni(f.pcs) <= 0) err.push('Isi jumlah mainan (pcs), minimal 1.');
       else if (ni(f.pcs) < minPcs) err.push('Jumlah mainan tidak boleh kurang dari ' + fmtNum(minPcs) + ' pcs, karena segitu sudah dititip dan belum kembali.');
@@ -5198,6 +5378,7 @@ function openBiaya(opts) {
     var save = h('button', { type: 'button', class: 'btn primary', onclick: function () {
       var err = [];
       if (!isYMD(f.tgl.value)) err.push('Tanggal belum diisi.');
+      cekTanggal(f.tgl, err, 'Tanggal biaya');
       if (ni(f.jml) <= 0) { err.push('Isi jumlah biaya.'); markBad(f.jml, true); } else markBad(f.jml, false);
       if (err.length) { api.setErrors(err); return; }
       api.setErrors([]);
@@ -5235,7 +5416,7 @@ function openWarung(w, opts) {
   }
   drawStatus();
   var draf = edit ? null : bacaDraf();
-  if (draf) DRAF_ISI.forEach(function (k) { if (typeof draf[k] === 'string') f[k].value = draf[k]; });
+  if (draf) DRAF_ISI.forEach(function (k) { if (typeof draf[k] === 'string') f[k].value = /^fee/.test(k) ? titikRibu(draf[k]) : draf[k]; });
   var lok = lokasiBox(edit ? edit.lokasi : draf && draf.lokasi, !edit, function () { tulisDraf(); });
   var fot = fotoBox(edit);
   function tulisDraf() {
@@ -5338,8 +5519,8 @@ function openSales(k, peranBaru) {
       box.appendChild(h('p', { class: 'note' }, 'HP ini belum tersambung ke Google Sheet. Hubungkan dulu lewat kartu “Sinkron antar HP” di menu Lainnya > Pengaturan, baru kode pasang bisa dibuat.'));
     } else {
       box.appendChild(h('p', { class: 'note' }, 'Kirim lewat chat pribadi ke ' + edit.nama + '. ' + (adm ? 'Admin' : 'Sales') + ' memasang aplikasi, membuka menu Lainnya > Pengaturan, lalu menempel kode ini di bagian “Admin atau sales”. Kode ini khusus untuknya, jangan dibagi ke orang lain.'));
-      var kodeInp = h('input', { type: 'text', class: 'inp', readonly: true, value: L.kodePasangUntuk(edit.kode), 'aria-label': 'Kode pasang ' + sebut });
-      box.appendChild(h('div', { style: 'margin-top:8px' }, kodeInp));
+      var kodeInp = h('input', { type: 'password', class: 'inp', readonly: true, value: L.kodePasangUntuk(edit.kode), 'aria-label': 'Kode pasang ' + sebut });
+      box.appendChild(h('div', { style: 'margin-top:8px' }, L.kotakKode ? L.kotakKode(h, kodeInp) : kodeInp));
       box.appendChild(h('div', { class: 'hero-actions' },
         h('button', { type: 'button', class: 'btn primary sm', onclick: function () { L.salin(L.kodePasangUntuk(edit.kode), toast, 'Kode pasang ' + edit.nama + ' disalin.', kodeInp); } }, 'Salin kode pasang'),
         h('button', { type: 'button', class: 'btn sm', onclick: function () { L.salin(L.tautanPasangUntuk(edit.kode), toast, 'Tautan pasang ' + edit.nama + ' disalin.', kodeInp); } }, 'Salin tautan pasang')));
@@ -5527,6 +5708,21 @@ function subscribe() {
   });
   setTimeout(function () { if (!allLoaded()) { S.slow = true; schedule(); } }, 10000);
 }
+/* Aplikasi dibuka lewat tautan pasang. Tautan bisa dibuat siapa saja, jadi HP tidak pernah menyambung sebelum orangnya setuju,
+   dan HP yang sudah berisi data tidak bisa dipindah ke Sheet lain lewat tautan. */
+function tanyaTautan() {
+  var L = window.__lokal, t = L.tautan && L.tautan();
+  if (!t) return;
+  if (t.lain) {
+    L.buangTautan();
+    guideSheet('Tautan ini ditolak', 'Tautan yang kamu buka menuju Google Sheet lain, bukan Sheet yang dipakai HP ini. Bisa jadi ini tautan palsu untuk mengambil data. Tidak ada yang dikirim. Kalau kamu tidak merasa memintanya, abaikan dan kabari pemilik.', []);
+    return;
+  }
+  guideSheet(t.sudah ? 'Ganti kode di HP ini?' : 'Pasang aplikasi di HP ini?', 'Kamu membuka tautan pasang. Lanjutkan hanya kalau tautan ini dikirim langsung oleh pemilik usaha kepadamu.' + (t.sudah ? ' HP ini sudah tersambung; kodenya akan diganti dengan yang baru.' : ''), [{ label: 'Pasang', primary: true, run: function () {
+    closeSheet(); toast('Menyambungkan…');
+    L.pakaiTautan().then(function () { toast('Tersambung ke Google Sheet.'); }, function (e) { toast(e.message || 'Gagal terhubung.'); });
+  } }]);
+}
 function init() {
   S.tab = tabFromHash();
   S.hasXlsx = typeof XLSX !== 'undefined';
@@ -5543,7 +5739,7 @@ function init() {
   var rt = 0;
   window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { if (S.tab === 'beranda' && allLoaded() && !sheetState) render(); }, 160); });
   render();
-  if (window.__lokal) { window.__lokal.onStatus = function () { schedule(); }; window.__lokal.onNotice = function (m) { toast(m); }; }
+  if (window.__lokal) { window.__lokal.onStatus = function () { schedule(); }; window.__lokal.onNotice = function (m) { toast(m); }; tanyaTautan(); }
   var c = window.claude;
   if (!c || typeof c.use !== 'function') { S.noDb = true; render(); return; }
   Promise.all([
