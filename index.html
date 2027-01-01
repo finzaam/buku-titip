@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <!-- Kalau isi skrip di berkas ini diubah, sidik sha256 di bawah harus dihitung ulang (alat/csp.py) -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-0IX/8LX0HI78ZlFDG2+a8ArKs6DKOUUZx4HBh4pjrZM=' 'sha256-dEProJwOA5kTmiXvti/72lH+vhafc6/KczqA+Tn3ETY=' 'sha256-dC/fMKxyXdezLFMZsiONDcVbMaw+lueDN1AGDVtzlHg=' 'sha256-iUdfPzCWPem6lC8G2BVMhKomEXYhoOKWsCX+XKy/ihM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://*.googleusercontent.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-0IX/8LX0HI78ZlFDG2+a8ArKs6DKOUUZx4HBh4pjrZM=' 'sha256-6nhaNWtPBshMFbfnI0LzNU4jrT0jHvwSgHMTqkmXEdQ=' 'sha256-p1WLHjsmcghHdKZisOVPFYsH+08KRzTsnQkKScBXUdc=' 'sha256-iUdfPzCWPem6lC8G2BVMhKomEXYhoOKWsCX+XKy/ihM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://*.googleusercontent.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -479,6 +479,8 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
 .nav button { position: relative; }
 .nav .jml { position: absolute; top: 3px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #c62828; color: #fff; font-size: 11.5px; font-weight: 700; line-height: 18px; text-align: center; }
 @media (min-width: 760px) { .nav .jml { position: static; } }
+/* ---- v17: judul halaman menu Lainnya ---- */
+.judul-menu{margin:0 0 12px;font-size:20px;line-height:1.25}
 /* ---- v12: menu Lainnya ---- */
 .menulain .row { min-height: 60px; justify-content: flex-start; align-items: center; gap: 14px; padding-left: 10px; padding-right: 10px; }
 .menulain svg { width: 24px; height: 24px; flex: none; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -520,7 +522,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   'use strict';
   // Dibuka di dalam bingkai situs lain (clickjacking): jangan tampilkan dan jangan jalankan apa pun
   if (window.self !== window.top) { document.documentElement.textContent = ''; window.__bingkai = true; return; }
-  var APP_VERSI = 'v16'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
+  var APP_VERSI = 'v17'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
   var KEY = 'bukutitip.data.v1';
   var KEY_TERAKHIR = 'bukutitip.cadangan.terakhir';
   var KEY_CFG = 'bukutitip.sync.cfg';
@@ -603,7 +605,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     if (!Array.isArray(outbox)) outbox = [];
   }
   muatOut();
-  var state = cfg ? 'sync' : 'mati';           // mati | sync | ok | offline | gagal | kode
+  var state = cfg ? (cfg.stop ? 'kode' : 'sync') : 'mati';           // mati | sync | ok | offline | gagal | kode
   var detail = '', lastOk = null, failCount = 0, nextTry = 0, busy = false;
   var pollMs = 8000, loopTimer = 0, flushTimer = 0, lastKey = '';
   var api = null;
@@ -1687,7 +1689,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     }
   } catch (e) { /* abaikan */ }
 
-  if (cfg) { startLoop(); setTimeout(function () { syncOnce(); }, 300); }
+  if (cfg) { startLoop(); setTimeout(function () { if (cfg && cfg.stop && !busy) cobaKodeLagi(); else syncOnce(); }, 300); } // kode yang diaktifkan lagi langsung dikenali saat aplikasi dibuka
 })();
 </script>
 <script>
@@ -2638,7 +2640,18 @@ function toast(msg) {
   toast.tm = setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 3600);
 }
 function goTab(key) {
-  if (location.hash.replace('#', '') === key) { S.tab = key; render(); } else if (langkahForm()) { location.replace('#' + key); } else { location.hash = key; }
+  // v17: layar langsung diganti di sini, tidak menunggu kabar dari browser. Riwayat (untuk tombol kembali) hanya mengikuti.
+  if (!mundurSendiri && location.hash.replace('#', '') !== key) {
+    try { if (langkahForm()) history.replaceState(null, '', '#' + key); else history.pushState(null, '', '#' + key); } catch (e) { /* menu tetap terbuka walau riwayatnya gagal dicatat */ }
+    langkah = false;
+  }
+  bukaTab(key);
+}
+function bukaTab(key) {
+  S.tab = key; window.scrollTo(0, 0);
+  S.lim.lapBatch = S.lim.lapWarung = false; // tabel Laporan kembali ringkas tiap kali menu dibuka
+  if (S.tab === 'log') { S.log.termuat = false; S.log.edit = false; S.log.buka = false; } // tiap kali menu Log dibuka, isinya dimuat ulang
+  render();
 }
 
 /* ===== Filter periode ===== */
@@ -5601,18 +5614,31 @@ function openRincian() {
 /* ===== Lembar form (sheet) ===== */
 var sheetState = null;
 /* Selama form terbuka ada satu langkah riwayat tambahan, jadi tombol kembali HP menutup form dan tidak memindah halaman di belakangnya. */
-var mundurSendiri = false;
-function langkahForm() { try { return !!(history.state && history.state.form); } catch (e) { return false; } }
-function pasangLangkah() { if (!langkahForm()) { try { history.pushState({ form: 1 }, '', location.href); } catch (e) { /* abaikan */ } } }
+var mundurSendiri = false, mundurTm = 0;
+/* langkah = langkah riwayat form sedang terpasang. Dicatat sendiri (v17): kalau dibaca dari browser sesaat setelah pindah menu,
+   jawabannya bisa masih yang lama, lalu halaman yang baru dibuka langsung mundur lagi. */
+var langkah = stateForm();
+function stateForm() { try { return !!(history.state && history.state.form); } catch (e) { return false; } }
+function langkahForm() { return langkah; }
+function pasangLangkah() { if (!langkah) { try { history.pushState({ form: 1 }, '', location.href); langkah = true; } catch (e) { /* abaikan */ } } }
 function lepasLangkah() { // ditunda sebentar: sering form berikutnya langsung dibuka dan memakai langkah yang sama
-  setTimeout(function () { if (!sheetState && !mundurSendiri && langkahForm()) { mundurSendiri = true; history.back(); } }, 0);
+  setTimeout(function () { if (!sheetState && !mundurSendiri && langkahForm()) {
+    mundurSendiri = true; history.back();
+    clearTimeout(mundurTm); mundurTm = setTimeout(function () { mundurSendiri = false; }, 1500); // jaga-jaga kalau browser tidak pernah mengabari
+  } }, 0);
 }
 window.addEventListener('popstate', function () {
-  if (mundurSendiri) { mundurSendiri = false; if (sheetState) pasangLangkah(); return; }
-  if (langkahForm()) return;
+  langkah = stateForm();
+  if (mundurSendiri) {
+    mundurSendiri = false; clearTimeout(mundurTm);
+    if (tabFromHash() !== S.tab) { try { history.pushState(null, '', '#' + S.tab); } catch (e) { /* abaikan */ } } // menu dipilih selagi langkah form dilepas
+    if (sheetState) pasangLangkah();
+    return;
+  }
+  if (langkah) return;
   closeSheet();
 });
-if (langkahForm()) { try { history.replaceState(null, '', location.href); } catch (e) { /* abaikan */ } } // aplikasi dimuat ulang saat form terbuka
+if (langkah) { try { history.replaceState(null, '', location.href); } catch (e) { /* abaikan */ } langkah = false; } // aplikasi dimuat ulang saat form terbuka
 function closeSheet() {
   if (!sheetState) return;
   lepasLangkah();
@@ -6683,6 +6709,7 @@ function renderNotices() {
   if (S.db && (S.canWrite === false || S.denied)) {
     box.appendChild(alertBox('info', 'i', [h('b', null, 'Mode lihat saja. '), 'Untuk mencatat, minta pemilik membagikan halaman ini kepadamu sebagai Contributor atau Editor lewat tombol Bagikan.']));
   }
+  if (S.db && allLoaded() && window.__lokal && typeof window.__lokal.info === 'function') addKids(box, kartuSambungan());
   if (S.slow && !allLoaded()) {
     box.appendChild(alertBox('', '!', 'Belum bisa terhubung ke penyimpanan. Periksa koneksi internet. Data akan muncul begitu tersambung.'));
   }
@@ -6695,6 +6722,17 @@ function renderNotices() {
       h('div', { style: 'display:flex;flex-direction:column;gap:8px;align-items:flex-start' },
         h('span', null, h('b', null, 'Ini data contoh. '), 'Angka di bawah masih campuran dengan contoh. Hapus kalau sudah siap mencatat data asli.'), b)));
   }
+}
+/* v17: HP tanpa kode tampil seperti HP Owner yang kosong, jadi mudah dikira aplikasinya rusak. Keadaannya ditulis jelas di atas halaman. */
+function kartuSambungan() {
+  var kode = window.__lokal.info().state === 'kode', tab = isSales() ? 'target' : 'pengaturan', isi;
+  if (tersambung() && !kode) return null;
+  if (!kode && S.tab === 'pengaturan') return null; // kartu sambungannya sudah di halaman ini
+  isi = kode ? [h('b', null, 'Kode di HP ini tidak berlaku. '), 'Datanya berhenti diperbarui. Minta pemilik mengaktifkan akunmu lagi atau mengirim kode pasang baru.']
+    : [h('b', null, 'HP ini belum tersambung ke Google Sheet. '), 'Data usaha belum tampil dan catatan baru hanya tersimpan di HP ini. Admin dan sales: pasang dulu kode dari pemilik.'];
+  return h('div', { class: 'alert' + (kode ? ' bad' : ' info') }, h('span', { class: 'g', 'aria-hidden': 'true' }, kode ? '!' : 'i'),
+    h('div', { style: 'display:flex;flex-direction:column;gap:8px;align-items:flex-start' }, h('span', null, isi),
+      S.tab === tab ? null : h('button', { type: 'button', class: 'btn sm', onclick: function () { goTab(tab); } }, kode ? 'Lihat sambungan' : 'Pasang kode')));
 }
 var navTerakhir = '';
 function renderNav() {
@@ -6728,6 +6766,7 @@ function renderSync() {
   else if (S.db && allLoaded()) { cls += ' ok'; txt = 'Tersimpan otomatis'; }
   // Versi mandiri: kalau tersambung ke Google Sheet, tampilkan status sinkronnya
   var ls = (window.__lokal && typeof window.__lokal.status === 'function') ? window.__lokal.status() : null;
+  if (!ls && window.__lokal && S.db && allLoaded()) { cls = 'sync warn'; txt = 'Belum tersambung'; }
   if (ls && S.db && allLoaded()) { cls = 'sync' + (ls.cls ? ' ' + ls.cls : ''); txt = ls.text; }
   el.className = cls;
   el.lastChild.textContent = txt;
@@ -6748,7 +6787,7 @@ function render() {
   if (S.noDb) node = h('div');
   else if (!allLoaded()) node = h('div', { class: 'loading' }, 'Memuat data', h('span', { class: 'dots' }));
   else {
-    node = h('div', null, h('h1', { class: 'sr' }, tabsAktif().filter(function (t) { return t.key === S.tab; })[0].label), VIEWS[S.tab]());
+    node = h('div', null, h('h1', { class: menuLain().some(function (t) { return t.key === S.tab; }) ? 'judul-menu' : 'sr' }, tabsAktif().filter(function (t) { return t.key === S.tab; })[0].label), VIEWS[S.tab]());
   }
   $('view').replaceChildren(node);
   S.after.forEach(function (fn) { fn(); });
@@ -6814,12 +6853,7 @@ function tanyaTautan() {
 function init() {
   S.tab = tabFromHash();
   S.hasXlsx = typeof XLSX !== 'undefined';
-  window.addEventListener('hashchange', function () {
-    S.tab = tabFromHash(); window.scrollTo(0, 0);
-    S.lim.lapBatch = S.lim.lapWarung = false; // tabel Laporan kembali ringkas tiap kali menu dibuka
-    if (S.tab === 'log') { S.log.termuat = false; S.log.edit = false; S.log.buka = false; } // tiap kali menu Log dibuka, isinya dimuat ulang
-    render();
-  });
+  window.addEventListener('hashchange', function () { var k = tabFromHash(); if (k !== S.tab) bukaTab(k); });
   document.addEventListener('focusout', function () {
     if (!S.tunda) return;
     setTimeout(function () { if (S.tunda && !sedangMengisi()) { S.tunda = false; schedule(); } }, 0);
