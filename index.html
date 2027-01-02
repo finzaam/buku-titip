@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <!-- Kalau isi skrip di berkas ini diubah, sidik sha256 di bawah harus dihitung ulang (alat/csp.py) -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-0IX/8LX0HI78ZlFDG2+a8ArKs6DKOUUZx4HBh4pjrZM=' 'sha256-6nhaNWtPBshMFbfnI0LzNU4jrT0jHvwSgHMTqkmXEdQ=' 'sha256-p1WLHjsmcghHdKZisOVPFYsH+08KRzTsnQkKScBXUdc=' 'sha256-iUdfPzCWPem6lC8G2BVMhKomEXYhoOKWsCX+XKy/ihM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://*.googleusercontent.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-0IX/8LX0HI78ZlFDG2+a8ArKs6DKOUUZx4HBh4pjrZM=' 'sha256-1kYmLcU6/DoqVEdmkOp1d3cJZQhKvcHb8T3R4tAet98=' 'sha256-LTXKH233+j2O6BN07tfocQr3rd12aTO+mnuG0JSPrQQ=' 'sha256-iUdfPzCWPem6lC8G2BVMhKomEXYhoOKWsCX+XKy/ihM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://*.googleusercontent.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -522,7 +522,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   'use strict';
   // Dibuka di dalam bingkai situs lain (clickjacking): jangan tampilkan dan jangan jalankan apa pun
   if (window.self !== window.top) { document.documentElement.textContent = ''; window.__bingkai = true; return; }
-  var APP_VERSI = 'v17'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
+  var APP_VERSI = 'v19'; // harus sama dengan VERSI di sw.js (build_pwa.sh memeriksanya)
   var KEY = 'bukutitip.data.v1';
   var KEY_TERAKHIR = 'bukutitip.cadangan.terakhir';
   var KEY_CFG = 'bukutitip.sync.cfg';
@@ -531,6 +531,8 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   var COLL = ['warung', 'hpp', 'titipan', 'pengeluaran', 'karyawan', 'target', 'jadwal', 'gaji'];
   var SKRIP_KINI = 10; // skrip paling lama yang masih cukup untuk semua menu. Skrip v11 hanya menambah kunci bagian warung
   var SKRIP_GAJI = 14; // skrip dengan tab gaji, pemilik toko, dan karyawan tanpa aplikasi
+  var SKRIP_AKSES = 18; // skrip yang menegakkan izin tiap karyawan
+  var SKRIP_SKEMA = 19; // skrip yang menghitung toko berhenti ke target berikutnya
   var SKRIP_AMAN = 13; // skrip dengan kode pemilik ber-hash dan pemeriksaan kiriman sales
   var store = {};
   var listeners = {};
@@ -637,14 +639,26 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     return { list: list, selesai: function () { if (Object.keys(o).length) lsSet(KEY_TITIP, JSON.stringify(o)); else lsDel(KEY_TITIP); } };
   }
   function emit() {
-    var key = state + '|' + outbox.length + '|' + detail + '|' + fotoTeks() + '|' + (cfg ? '1' + (cfg.skrip || '') : '0') + '|' + (cfg && cfg.peran || '') + '|' + (cfg && cfg.aku ? cfg.aku.id + ':' + cfg.aku.komisi : '') + '|' + ntfKeadaan() + (nSibuk ? '1' : '') + (ntf.nanti || '');
+    var key = state + '|' + outbox.length + '|' + detail + '|' + fotoTeks() + '|' + (cfg ? '1' + (cfg.skrip || '') : '0') + '|' + (cfg && cfg.peran || '') + '|' + (cfg && cfg.aku ? cfg.aku.id + ':' + cfg.aku.komisi + sig(cfg.aku.akses || null) : '') + '|' + ntfKeadaan() + (nSibuk ? '1' : '') + (ntf.nanti || '');
     if (key === lastKey) return;
     lastKey = key;
     if (api && typeof api.onStatus === 'function') api.onStatus();
   }
   function setState(s, d) { state = s; detail = d || ''; emit(); }
   function peranDari(x) { return x === 'sales' ? 'sales' : (x === 'admin' ? 'admin' : 'pemilik'); }
-  function akuDari(a) { return { id: String(a.id), nama: String(a.nama || ''), komisi: Number(a.komisi) || 0 }; }
+  function akuDari(a) {
+    var o = { id: String(a.id), nama: String(a.nama || ''), komisi: Number(a.komisi) || 0 };
+    if (a.akses && typeof a.akses === 'object') { o.akses = {}; Object.keys(a.akses).forEach(function (k) { o.akses[k] = a.akses[k] === true; }); } // izin dari Owner (skrip v18)
+    return o;
+  }
+  function izinku(k) { return !cfg || cfg.peran === 'pemilik' || !cfg.aku || !cfg.aku.akses || cfg.aku.akses[k] === true; }
+  /* Sisa data yang tidak lagi dikirim server untuk orang ini, dibuang dari HP setelah tarikan penuh */
+  function tidakUntukku(c, id) {
+    if (c === 'karyawan' || c === 'gaji') return true;
+    if (c === 'pengeluaran') return !izinku('keuangan') || (id.indexOf('gaji-') === 0 && !izinku('gaji'));
+    return c === 'target' && id.indexOf('gajian-') === 0 && !izinku('gaji');
+  }
+  var IZIN_TULIS = { warung: 'warung', titipan: 'tukar', hpp: 'belanja', pengeluaran: 'biaya', target: 'target', jadwal: 'target', gaji: 'gaji' };
   function ambilPeran(res) {
     if (!cfg || !res || !res.peran) return;
     var p = peranDari(res.peran);
@@ -652,6 +666,11 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     if (res.notif !== undefined && cfg.notif !== res.notif) { cfg.notif = res.notif; saveCfg(); emit(); }
     var sk = Number(res.skrip) || 8; // skrip Apps Script sebelum v9 tidak menyebutkan versinya
     if (cfg.peran !== p || sig(cfg.aku || null) !== sig(a) || cfg.skrip !== sk) {
+      // Izinnya baru diubah Owner: semua data ditarik ulang, yang tidak boleh lagi dilihat dibuang
+      if (cfg.aku && a && cfg.aku.id === a.id && cfg.aku.akses && sig(cfg.aku.akses) !== sig(a.akses || null)) {
+        cfg.ulang = true; memBukti = {};
+        if (api && typeof api.onNotice === 'function') api.onNotice('Aksesmu baru saja diubah Owner. Menunya ikut menyesuaikan.');
+      }
       if (cfg.skrip !== sk) { kirimNanti = 0; if (cfg.skrip) cfg.ulang = true; } // skrip baru bisa mengirim data yang dulu tidak dikirim
       cfg.peran = p; cfg.aku = a; cfg.skrip = sk; saveCfg(); emit();
     }
@@ -763,9 +782,11 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
       if (ulang) cfg.ulang = false; // sebelum ambilPeran: kalau skripnya ternyata baru berganti, tarik ulang sekali lagi
       ambilPeran(res);
       if (penuh && cfg.peran !== 'pemilik') { lsDel(KEY + '.sebelum-pulih'); lsDel(KEY + '.rusak'); }
-      if (penuh && cfg.peran !== 'pemilik') (cfg.peran === 'sales' ? ['target', 'jadwal', 'karyawan', 'hpp', 'pengeluaran', 'gaji'] : ['karyawan', 'gaji']).forEach(function (c) {
+      // Perubahan akses sudah sampai di Sheet: penandanya dibuang, supaya edit berikutnya tidak dikira mengatur akses lagi
+      sent.forEach(function (o) { var d = o.c === 'karyawan' && Object.prototype.hasOwnProperty.call(store.karyawan, o.id) && store.karyawan[o.id]; if (d && d.aturAkses && !pending(o.c, o.id)) { delete d.aturAkses; touched.karyawan = 1; } });
+      if (penuh && cfg.peran !== 'pemilik') (cfg.peran === 'sales' ? ['target', 'jadwal', 'karyawan', 'hpp', 'pengeluaran', 'gaji'] : ['karyawan', 'gaji', 'pengeluaran', 'target']).forEach(function (c) {
         // Target yang sudah dipindah ke orang lain, dan sisa data kalau HP ini dulu dipakai pemilik, tidak ikut di tarikan penuh: dibuang dari HP ini
-        Object.keys(store[c]).forEach(function (id) { if (!serverKeys[c + '/' + id] && !pending(c, id)) { delete store[c][id]; touched[c] = 1; } });
+        Object.keys(store[c]).forEach(function (id) { if (!serverKeys[c + '/' + id] && !pending(c, id) && (cfg.peran === 'sales' || tidakUntukku(c, id))) { delete store[c][id]; touched[c] = 1; } });
       });
       var ditolak = 0, isiAneh = 0, tolakGaji = 0;
       if (res.tolak && res.tolak.length) {
@@ -781,7 +802,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
         // dan hanya kalau HP ini belum pernah tersambung, supaya catatan orang lain di HP yang sama tidak terkirim atas namanya.
         var milikku = function (d) { return cfg.peran !== 'sales' || !d.oleh || (cfg.aku && d.oleh === cfg.aku.id); };
         (cfg.peran === 'sales' ? (lsGet(KEY_ASAL) ? [] : ['warung', 'titipan']) : COLL).forEach(function (c) {
-          if ((c === 'karyawan' && cfg.peran !== 'pemilik') || !dikenalSkrip(c)) return; // admin tidak mengelola karyawan
+          if ((c === 'karyawan' && cfg.peran !== 'pemilik') || !dikenalSkrip(c) || !izinku(IZIN_TULIS[c])) return; // admin tidak mengelola karyawan, dan hanya mengirim yang diizinkan
           Object.keys(store[c]).forEach(function (id) {
             if (!serverKeys[c + '/' + id] && !pending(c, id) && milikku(store[c][id])) naik.push({ c: c, id: id, op: 'set', data: store[c][id] });
           });
@@ -796,7 +817,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
       if (ditolak && api && typeof api.onNotice === 'function') api.onNotice(tolakGaji
         ? 'Belum tersimpan: data gaji atau tokonya baru saja berubah di HP lain, atau sudah dibayar. Angkanya sudah dimuat ulang, cek lagi lalu ulangi.' : isiAneh
         ? 'Server menolak ' + ditolak + ' catatan karena isinya tidak wajar atau terlalu besar (misalnya angka berisi huruf).'
-        : 'Server menolak ' + ditolak + ' catatan. ' + (cfg.peran === 'sales' ? 'Kemungkinan warung itu sudah ditukar orang lain, atau namanya sudah ada. Cek lagi daftar warungnya.' : 'Kemungkinan nama warung sudah ada atau perubahan itu tidak diizinkan untuk peranmu.'));
+        : 'Server menolak ' + ditolak + ' catatan. ' + (cfg.peran === 'sales' ? 'Kemungkinan warung itu sudah ditukar orang lain, namanya sudah ada, atau aksesmu dibatasi Owner. Cek lagi daftar warungnya.' : 'Kemungkinan nama warung sudah ada, atau Owner tidak memberimu akses untuk itu.'));
       if (outbox.length || cfg.full || cfg.ulang) scheduleFlush(lagi ? 50 : 300);
       kirimFoto(); segarkanNtf();
     }, function (err) { busy = false; gagal(err); });
@@ -870,7 +891,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     var n = nAntreFoto();
     if (!cfg || !n) return '';
     var t = n + ' foto warung menunggu dikirim ke Google Drive.';
-    if (cfg.skrip && cfg.skrip < SKRIP_FOTO) t += ' Foto baru terkirim setelah skrip di Google Sheet diperbarui ke v16.';
+    if (cfg.skrip && cfg.skrip < SKRIP_FOTO) t += ' Foto baru terkirim setelah skrip di Google Sheet diperbarui ke v19.';
     else if (fotoMasalah === 'drive') t += ' Skrip di Google Sheet belum diberi izin Google Drive. Pemilik perlu menjalankan fungsi izinkanFoto di Apps Script.';
     return t;
   }
@@ -912,7 +933,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
       if (c === 'izin' || c === 'isi') {
         if (antreFoto[wid] === x) buangAntre(wid);
         notify('warung');
-        if (api && typeof api.onNotice === 'function') api.onNotice('Foto warung ditolak server' + (c === 'izin' ? ' karena warung ini bukan milikmu.' : '. Coba ambil ulang fotonya.'));
+        if (api && typeof api.onNotice === 'function') api.onNotice('Foto warung ditolak server' + (c === 'izin' ? ' karena warung ini bukan milikmu atau aksesmu dibatasi.' : '. Coba ambil ulang fotonya.'));
       } else if (c === 'warung') x.tunda = Date.now() + 300000;
       else { if (c === 'drive') fotoMasalah = 'drive'; kirimNanti = Date.now() + (c === 'drive' ? 120000 : 30000); }
       emit();
@@ -1157,7 +1178,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   function kodePasang() { return cfg ? kodePasangUntuk(cfg.k) : ''; }
   function tautanPasang() { return cfg ? tautanPasangUntuk(cfg.k) : ''; }
   function peran() { return cfg ? peranDari(cfg.peran) : 'pemilik'; }
-  function aku() { return cfg && cfg.aku ? { id: cfg.aku.id, nama: cfg.aku.nama, komisi: cfg.aku.komisi } : null; }
+  function aku() { return cfg && cfg.aku ? { id: cfg.aku.id, nama: cfg.aku.nama, komisi: cfg.aku.komisi, akses: cfg.aku.akses || null } : null; }
   function bacaPasang(text) {
     try {
       var t = String(text || '').trim();
@@ -1405,13 +1426,17 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
     if (outbox.length) line.appendChild(document.createTextNode('. ' + outbox.length + ' perubahan menunggu dikirim.'));
     sec.appendChild(line);
     if (Number(cfg.skrip) < SKRIP_KINI) sec.appendChild(h('div', { class: 'alert', style: 'margin-bottom:8px' }, h('span', { class: 'g', 'aria-hidden': 'true' }, '!'),
-      h('div', null, h('b', null, 'Skrip di Google Sheet masih versi lama. '), 'Pencatatan tetap jalan, tetapi target harian dan sales menukar baru aktif setelah skrip v16 ditempel di Apps Script.' + (Number(cfg.skrip) < SKRIP_FOTO ? ' Foto warung juga menunggu skrip itu.' : ''))));
+      h('div', null, h('b', null, 'Skrip di Google Sheet masih versi lama. '), 'Pencatatan tetap jalan, tetapi target harian dan sales menukar baru aktif setelah skrip v19 ditempel di Apps Script.' + (Number(cfg.skrip) < SKRIP_FOTO ? ' Foto warung juga menunggu skrip itu.' : ''))));
     if (Number(cfg.skrip) >= SKRIP_KINI && Number(cfg.skrip) < SKRIP_AMAN) sec.appendChild(h('div', { class: 'alert', style: 'margin-bottom:8px' }, h('span', { class: 'g', 'aria-hidden': 'true' }, '!'),
-      h('div', null, h('b', null, 'Pengamanan server belum aktif. '), 'Tempel skrip v16 di Apps Script supaya kode pemilik diganti baru dan kiriman palsu ditolak.')));
+      h('div', null, h('b', null, 'Pengamanan server belum aktif. '), 'Tempel skrip v19 di Apps Script supaya kode pemilik diganti baru dan kiriman palsu ditolak.')));
     if (Number(cfg.skrip) >= SKRIP_AMAN && Number(cfg.skrip) < SKRIP_GAJI) sec.appendChild(h('div', { class: 'alert', style: 'margin-bottom:8px' }, h('span', { class: 'g', 'aria-hidden': 'true' }, '!'),
-      h('div', null, h('b', null, 'Menu Pengeluaran Karyawan belum aktif. '), 'Tempel skrip v16 di Apps Script. Catatan lain tetap jalan.')));
+      h('div', null, h('b', null, 'Menu Pengeluaran Karyawan belum aktif. '), 'Tempel skrip v19 di Apps Script. Catatan lain tetap jalan.')));
     if (Number(cfg.skrip) === 14) sec.appendChild(h('div', { class: 'alert', style: 'margin-bottom:8px' }, h('span', { class: 'g', 'aria-hidden': 'true' }, '!'),
-      h('div', null, h('b', null, 'Bukti transfer gaji belum aktif. '), 'Gaji baru bisa ditandai dibayar setelah skrip v16 ditempel di Apps Script. Catatan lain tetap jalan.')));
+      h('div', null, h('b', null, 'Bukti transfer gaji belum aktif. '), 'Gaji baru bisa ditandai dibayar setelah skrip v19 ditempel di Apps Script. Catatan lain tetap jalan.')));
+    if (Number(cfg.skrip) >= 15 && Number(cfg.skrip) < SKRIP_AKSES) sec.appendChild(h('div', { class: 'alert', style: 'margin-bottom:8px' }, h('span', { class: 'g', 'aria-hidden': 'true' }, '!'),
+      h('div', null, h('b', null, 'Akses karyawan belum aktif. '), 'Akses tiap karyawan dan pemilik toko dari HP Admin baru berjalan setelah skrip v19 ditempel di Apps Script. Catatan lain tetap jalan.')));
+    if (Number(cfg.skrip) >= SKRIP_GAJI && Number(cfg.skrip) < SKRIP_SKEMA) sec.appendChild(h('div', { class: 'alert', style: 'margin-bottom:8px' }, h('span', { class: 'g', 'aria-hidden': 'true' }, '!'),
+      h('div', null, h('b', null, 'Hitungan target baru belum aktif di server. '), 'Gaji sales baru bisa ditandai dibayar setelah skrip v19 ditempel di Apps Script. Catatan lain tetap jalan.')));
     if (fotoTeks()) sec.appendChild(h('p', { class: 'note' }, fotoTeks()));
     sec.appendChild(h('div', { class: 'card-sub' }, 'Setiap perubahan di HP ini otomatis dikirim ke Google Sheet dan perubahan dari HP lain diambil tiap beberapa detik. Tanpa sinyal, perubahan antre dan terkirim saat online.'));
 
@@ -1603,7 +1628,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   /* Jejak perubahan (hanya pemilik dan admin): ringkasan per orang dan daftar terbaru */
   function jejak(dari, sampai, n) {
     if (!cfg || cfg.stop) return Promise.reject(new Error('Belum tersambung ke Google Sheet.'));
-    if (cfg.peran === 'sales') return Promise.reject(new Error('Tidak diizinkan.'));
+    if (cfg.peran === 'sales' || !izinku('log')) return Promise.reject(new Error('Tidak diizinkan.'));
     return post({ a: 'jejak', dari: Number(dari) || 0, sampai: Number(sampai) || Date.now(), n: Number(n) || 30 }).then(function (res) {
       return { ringkas: res.ringkas || [], terbaru: res.terbaru || [] };
     }, function (err) { if (err && err.kode) gagal(err); throw err; });
@@ -1615,7 +1640,7 @@ button.wc-head { cursor: pointer; border-radius: 10px; }
   function log(o) {
     o = o || {};
     if (!cfg || cfg.stop) return Promise.reject(new Error('Belum tersambung ke Google Sheet.'));
-    if (cfg.peran === 'sales') return Promise.reject(new Error('Tidak diizinkan.'));
+    if (cfg.peran === 'sales' || !izinku('log')) return Promise.reject(new Error('Tidak diizinkan.'));
     var dari = Number(o.dari) || 0, sampai = Number(o.sampai) || (Date.now() + 60000), siapa = typeof o.siapa === 'string' ? o.siapa : '';
     return post({ a: 'log', dari: dari, sampai: sampai, siapa: siapa, n: Number(o.n) || 50, sebelum: Number(o.sebelum) || 0 }).then(function (res) {
       return { items: res.items || [], ringkas: res.ringkas || [], total: Number(res.total) || 0, lanjut: Number(res.lanjut) || 0, lama: false };
@@ -2269,7 +2294,9 @@ function buildBridge(s, opt) {
 /* >>> INTI GAJI (v14). Potongan ini sama persis di aplikasi dan di skrip Google Sheet, supaya keduanya selalu menghitung angka yang sama.
    Pendapatan sebulan = gaji tetap + komisi toko baru + bonus target. Komisi dan bonus hanya untuk sales.
    - Toko dihitung sekali, pada tanggal rencengan pertamanya, dengan nilai komisi yang tersimpan di toko itu.
-   - Progres target berjalan antar bulan. Toko yang berhenti menambah target yang sedang berjalan 1. Setelah tercapai, progres kembali ke 0.
+   - Progres target berjalan antar bulan. Setelah tercapai, progres kembali ke 0.
+   - Toko yang berhenti (v19) tidak mengubah target yang sedang berjalan. Ia menunggu, lalu menambah target berikutnya 1, untuk satu putaran saja.
+     Kalau toko itu menitip lagi sebelum putaran berikutnya mulai, tambahannya batal, juga kalau bulan berhentinya sudah dibayar.
    - Bulan yang sudah dibayar terkunci: angkanya dibaca dari catatan pembayaran. Toko atau berhenti yang baru ketahuan sesudahnya
      (misalnya toko yang baru ditetapkan pemiliknya) masuk ke bulan sesudah pembayaran terakhir, jadi tidak hilang dan tidak dobel.
    - Gaji tetap berlaku mulai bulan ia diatur sampai diatur lagi. */
@@ -2305,8 +2332,8 @@ function gjToko(karId, warung, titipan) {
 /* kar = {id, peran, aktif, targetToko, bonusTarget, nonaktifSejak}, toko dari gjToko, docs = catatan gaji orang itu, kini = bulan sekarang "YYYY-MM" */
 function gjHitung(kar, toko, docs, kini) {
   var sales = gjSales(kar), dasar = gjAngka(kar.targetToko, GJ_TARGET) || GJ_TARGET, nilaiBonus = gjAngka(kar.bonusTarget, GJ_BONUS);
-  var per = Object.create(null), sudahBaru = Object.create(null), sudahHenti = Object.create(null), kunci = '', baru = 0, henti = 0, i, j, d, e;
-  var ev = [], awal = kini, akhir = kini, out = [], tetap = 0, b, m, min;
+  var per = Object.create(null), sudahBaru = Object.create(null), sudahHenti = Object.create(null), kunci = '', baru = 0, tambah = 0, tunggu = [], batal = [], i, j, d, e;
+  var ev = [], awal = kini, akhir = kini, out = [], tetap = 0, b, m, min, a, lunas = [], semua = [], henti = Object.create(null), lewatT = [], lewatH = [];
   var mati = kar.aktif === false || String(kar.aktif).toUpperCase() === 'FALSE', matiSejak = gjTgl(kar.nonaktifSejak) ? kar.nonaktifSejak.substring(0, 7) : '';
   for (i = 0; i < docs.length; i++) {
     d = docs[i];
@@ -2314,19 +2341,34 @@ function gjHitung(kar, toko, docs, kini) {
     per[d.bulan] = d;
     if (d.bulan < awal) awal = d.bulan;
     if (d.bulan > akhir) akhir = d.bulan;
-    if (!d.tanggalBayar) continue;
-    if (d.bulan > kunci) { kunci = d.bulan; baru = gjAngka(d.akhirBaru, 0); henti = gjAngka(d.akhirHenti, 0); }
+    if (d.tanggalBayar) lunas.push(d);
+  }
+  lunas.sort(function (p, q) { return p.bulan < q.bulan ? -1 : 1; });
+  for (i = 0; i < lunas.length; i++) {
+    d = lunas[i]; a = d.akhirTarget;
     for (j = 0; j < (d.daftarToko || []).length; j++) sudahBaru[d.daftarToko[j].id] = 1;
-    for (j = 0; j < (d.daftarHenti || []).length; j++) sudahHenti[d.daftarHenti[j].id] = 1;
+    for (j = 0; a && j < (a.batal || []).length; j++) delete sudahHenti[a.batal[j]];
+    for (j = 0; j < (d.daftarHenti || []).length; j++) { e = d.daftarHenti[j]; sudahHenti[e.id] = e.tgl || '-'; semua.push(e.id); }
+    kunci = d.bulan; baru = gjAngka(d.akhirBaru, 0);
+    if (a) { tambah = gjAngka(a.tambah, 0); tunggu = (a.tunggu || []).slice(); }
+    else { // dibayar sebelum v19: toko berhentinya masih dihitung di target yang berjalan. Sekarang menunggu target berikutnya
+      tambah = 0; j = gjAngka(d.akhirHenti, 0); tunggu = j ? semua.slice(-j) : [];
+      if (baru >= dasar) { tambah = tunggu.length; tunggu = []; } // sudah lewat target biasa: putaran itu diselesaikan dengan target lamanya
+    }
   }
   min = kunci ? gjGeser(kunci, 1) + '-01' : '';
+  // Toko yang bulan berhentinya sudah dibayar, tetapi menitip lagi sebelum sempat menambah target: batal. Kalau sesudah itu berhenti lagi, dihitung baru
+  for (i = 0; i < toko.length; i++) if (toko[i].pertama) henti[toko[i].id] = toko[i].henti || '';
+  for (i = 0; i < tunggu.length; i++) if (sales && henti[tunggu[i]] !== undefined && henti[tunggu[i]] !== sudahHenti[tunggu[i]]) batal.push(tunggu[i]);
+  tunggu = tunggu.filter(function (x) { return batal.indexOf(x) < 0; });
+  for (i = 0; i < batal.length; i++) delete sudahHenti[batal[i]];
   if (sales) for (i = 0; i < toko.length; i++) {
     e = toko[i];
     if (!e.pertama) continue;
     if (!sudahBaru[e.id]) ev.push({ j: 1, id: e.id, tgl: e.pertama, pada: e.pertama < min ? min : e.pertama, komisi: e.komisi });
     if (e.henti && !sudahHenti[e.id]) ev.push({ j: 0, id: e.id, tgl: e.henti, pada: e.henti < min ? min : e.henti });
   }
-  // Di tanggal yang sama, toko berhenti dihitung lebih dulu (targetnya naik sebelum toko baru dihitung)
+  // Di tanggal yang sama, toko berhenti dihitung lebih dulu, jadi masuk ke target yang mulai hari itu juga
   ev.sort(function (x, y) { return x.pada !== y.pada ? (x.pada < y.pada ? -1 : 1) : x.j !== y.j ? x.j - y.j : x.tgl !== y.tgl ? (x.tgl < y.tgl ? -1 : 1) : x.id < y.id ? -1 : x.id > y.id ? 1 : 0; });
   if (ev.length) {
     if (ev[0].pada.substring(0, 7) < awal) awal = ev[0].pada.substring(0, 7);
@@ -2337,33 +2379,39 @@ function gjHitung(kar, toko, docs, kini) {
     d = per[b];
     if (d && d.gajiTetap !== undefined && d.gajiTetap !== null && d.gajiTetap !== '') tetap = gjAngka(d.gajiTetap, 0);
     else if (mati && (!matiSejak || b > matiSejak)) tetap = 0;
-    m = { bulan: b, dibayar: '', lewat: false, tetap: tetap, tetapDiatur: !!(d && d.gajiTetap !== undefined && d.gajiTetap !== null && d.gajiTetap !== ''), toko: [], henti: [], komisi: 0, bonus: 0, nBonus: 0, total: 0, baru: 0, targetHenti: 0 };
+    m = { bulan: b, dibayar: '', lewat: false, tetap: tetap, tetapDiatur: !!(d && d.gajiTetap !== undefined && d.gajiTetap !== null && d.gajiTetap !== ''), toko: [], henti: [], komisi: 0, bonus: 0, nBonus: 0, total: 0, baru: 0, dasar: dasar, tambah: 0, tunggu: [], lama: false };
     if (d && d.tanggalBayar) {
       m.dibayar = d.tanggalBayar; m.toko = d.daftarToko || []; m.henti = d.daftarHenti || [];
       m.komisi = gjAngka(d.komisiToko, 0); m.bonus = gjAngka(d.bonusTarget, 0); m.nBonus = gjAngka(d.kaliBonus, 0); m.total = gjAngka(d.total, 0);
-      m.baru = gjAngka(d.akhirBaru, 0); m.targetHenti = gjAngka(d.akhirHenti, 0);
+      a = d.akhirTarget; m.baru = gjAngka(d.akhirBaru, 0); m.lama = !a; // lama = dibayar sebelum v19
+      m.dasar = a ? gjAngka(a.dasar, dasar) || dasar : dasar; m.tambah = a ? gjAngka(a.tambah, 0) : gjAngka(d.akhirHenti, 0); m.tunggu = a ? a.tunggu || [] : [];
     } else if (b < kunci) {
       m.lewat = true; m.tetap = 0; // dilewati saat bulan sesudahnya dibayar (waktu itu tidak ada yang perlu dibayar)
     } else {
       for (; i < ev.length && ev[i].pada.substring(0, 7) <= b; i++) {
         e = ev[i];
-        if (!e.j) { henti++; m.henti.push({ id: e.id, tgl: e.tgl }); continue; }
+        if (!e.j) { tunggu.push(e.id); m.henti.push({ id: e.id, tgl: e.tgl }); continue; }
         baru++; m.komisi += e.komisi; m.toko.push({ id: e.id, tgl: e.tgl, k: e.komisi });
-        if (baru >= dasar + henti) { m.nBonus++; m.bonus += nilaiBonus; baru = 0; henti = 0; }
+        if (baru >= dasar + tambah) { m.nBonus++; m.bonus += nilaiBonus; baru = 0; tambah = tunggu.length; tunggu = []; }
       }
-      m.total = m.tetap + m.komisi + m.bonus; m.baru = baru; m.targetHenti = henti;
+      m.total = m.tetap + m.komisi + m.bonus; m.baru = baru; m.tambah = tambah; m.tunggu = tunggu.slice(); m.batal = batal;
+      // Bulan tanpa pendapatan tidak dibayar. Isinya ikut dicatat di pembayaran berikutnya, supaya tidak dihitung dua kali
+      m.lewatToko = lewatT; m.lewatHenti = lewatH;
+      if (m.total > 0) { lewatT = []; lewatH = []; } else { lewatT = lewatT.concat(m.toko); lewatH = lewatH.concat(m.henti); }
     }
     out.push(m);
   }
-  return { sales: sales, dasar: dasar, nilaiBonus: nilaiBonus, bulan: out, kunci: kunci, baru: baru, henti: henti, target: dasar + henti };
+  return { sales: sales, dasar: dasar, nilaiBonus: nilaiBonus, bulan: out, kunci: kunci, baru: baru, tambah: tambah, henti: tunggu.length, target: dasar + tambah, berikut: dasar + tunggu.length };
 }
 function gjCari(H, bulan) { for (var i = 0; i < H.bulan.length; i++) if (H.bulan[i].bulan === bulan) return H.bulan[i]; return null; }
 /* Bulan paling lama yang belum dibayar padahal ada isinya. Pembayaran harus urut, supaya progres target tidak meloncat. */
 function gjTunggakan(H, sebelum) { return H.bulan.filter(function (m) { return !m.dibayar && !m.lewat && m.total > 0 && m.bulan < sebelum; }); }
 /* Isi catatan gaji saat satu bulan ditandai dibayar */
 function gjCatatan(karId, m, tanggalBayar) {
-  return { karyawan: karId, bulan: m.bulan, gajiTetap: m.tetap, tanggalBayar: tanggalBayar, jumlahToko: m.toko.length, komisiToko: m.komisi, bonusTarget: m.bonus, total: m.total,
-    kaliBonus: m.nBonus, daftarToko: m.toko, daftarHenti: m.henti, akhirBaru: m.baru, akhirHenti: m.targetHenti };
+  var toko = (m.lewatToko || []).concat(m.toko), henti = (m.lewatHenti || []).concat(m.henti);
+  return { karyawan: karId, bulan: m.bulan, gajiTetap: m.tetap, tanggalBayar: tanggalBayar, jumlahToko: toko.length, komisiToko: m.komisi, bonusTarget: m.bonus, total: m.total,
+    kaliBonus: m.nBonus, daftarToko: toko, daftarHenti: henti, akhirBaru: m.baru, akhirHenti: m.tunggu.length,
+    akhirTarget: { dasar: m.dasar, tambah: m.tambah, tunggu: m.tunggu, batal: m.batal || [] } };
 }
 /* Biaya yang ikut tercatat dari satu pembayaran gaji. Nomornya tetap, jadi satu gaji tidak mungkin tercatat dua kali. */
 var GJ_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -2518,7 +2566,57 @@ var TAB_SALES = [TABS[2], TABS[3], { key: 'pendapatan', label: 'Pendapatan', ico
 function peranKu() { return window.__lokal && typeof window.__lokal.peran === 'function' ? window.__lokal.peran() : 'pemilik'; }
 function isSales() { return peranKu() === 'sales'; }
 function isAdmin() { return peranKu() === 'admin'; }
-/* Hanya pemilik yang mengelola karyawan dan kode. Admin melihat semua angka tetapi tidak bisa mengubah karyawan. */
+/* ---- Akses tiap karyawan (v18) ----
+   Owner mengaturnya di Lainnya > Karyawan. Yang menegakkan skrip Google Sheet: data yang tidak boleh dilihat tidak dikirim dan kiriman yang
+   tidak diizinkan ditolak. Di sini hanya menu dan tombolnya yang menyesuaikan. butuh = tidak berlaku kalau induknya mati. */
+var SKRIP_AKSES = 18;
+var AKSES_ADMIN = [
+  { k: 'keuangan', t: 'Melihat modal, biaya, dan laba', s: 'Menu Laporan, Belanja, Biaya, dan laba tiap warung' },
+  { k: 'belanja', t: 'Mencatat belanja', butuh: 'keuangan' },
+  { k: 'biaya', t: 'Mencatat biaya', butuh: 'keuangan' },
+  { k: 'titip', t: 'Menitip rencengan' },
+  { k: 'tukar', t: 'Menukar rencengan', s: 'Termasuk memperbaiki dan membatalkan catatan', butuh: 'titip' },
+  { k: 'warung', t: 'Menambah dan mengubah warung', s: 'Termasuk bagian warung dan status berhenti' },
+  { k: 'target', t: 'Mengatur target dan hari kerja' },
+  { k: 'gaji', t: 'Melihat dan membayar gaji', s: 'Gaji dan tanggal gajian sales dan karyawan tanpa aplikasi' },
+  { k: 'pemilik', t: 'Mengatur pemilik toko', s: 'Menentukan komisi sales. Tiap perubahan dikabarkan ke Owner', butuh: 'gaji' },
+  { k: 'log', t: 'Melihat Log' }
+];
+var AKSES_SALES = [
+  { k: 'titip', t: 'Menitip rencengan' },
+  { k: 'tukar', t: 'Menukar rencengan', butuh: 'titip' },
+  { k: 'warung', t: 'Menambah warung baru', s: 'Termasuk mengubah warung yang ia daftarkan' }
+];
+function daftarAkses(k) { return k.peran === 'admin' ? AKSES_ADMIN : k.peran === 'staf' ? [] : AKSES_SALES; }
+function adaAkses() { return tersambung() && versiSkrip() >= SKRIP_AKSES; }
+/* Izin yang berlaku kalau isian "akses" karyawan seperti ini. Hanya yang dimatikan yang tercatat. */
+function aksesAktif(daftar, akses, key) {
+  var x = daftar.filter(function (a) { return a.k === key; })[0];
+  return !!x && !(akses && akses[key] !== undefined && akses[key] !== true) && (!x.butuh || aksesAktif(daftar, akses, x.butuh));
+}
+function aksesMati(k) { var d = daftarAkses(k); return d.filter(function (a) { return !aksesAktif(d, k.akses, a.k); }); }
+function aksesBaris(k) {
+  var m = adaAkses() && k.aktif !== false ? aksesMati(k) : [];
+  return m.length ? h('div', { class: 'row-s' }, 'Dimatikan: ' + m.map(function (a) { return a.t.charAt(0).toLowerCase() + a.t.slice(1); }).join(', ')) : null;
+}
+/* Izin orang yang memakai HP ini. Skrip sebelum v18 belum mengenal akses: aturan lama per peran, dan pemilik toko hanya Owner. */
+function boleh(key) {
+  if (bisaKelola()) return true;
+  var a = aku(), ak = a && a.akses;
+  if (ak) return ak[key] === true;
+  return isSales() ? ['titip', 'tukar', 'warung'].indexOf(key) >= 0 : key !== 'pemilik';
+}
+function bisa(key) { return canW() && boleh(key); }
+/* Angka modal dan laba: tidak untuk sales, dan tidak untuk admin yang aksesnya dimatikan */
+function lihatUang() { return !isSales() && boleh('keuangan'); }
+/* Admin yang melihat laba tetapi tidak melihat gaji: gajinya tidak dikirim ke HP-nya, jadi labanya disebut apa adanya */
+function LB() { return boleh('gaji') ? 'Laba bersih' : 'Laba sebelum gaji'; }
+function catatanGaji() { return boleh('gaji') ? null : alertBox('info', 'i', 'Gaji karyawan tidak termasuk di angka ini, karena aksesmu ke gaji tidak dinyalakan Owner.'); }
+function kartuAkses() {
+  var a = aku(), m = a && a.akses ? daftarAkses({ peran: peranKu() }).filter(function (x) { return !boleh(x.k); }) : [];
+  return m.length ? h('section', { class: 'card', 'aria-label': 'Aksesmu' }, h('div', { class: 'card-title' }, 'Aksesmu'), h('div', { class: 'card-sub' }, 'Diatur Owner. Yang sedang dimatikan: ' + m.map(function (x) { return x.t.charAt(0).toLowerCase() + x.t.slice(1); }).join(', ') + '.')) : null;
+}
+/* Hanya pemilik yang mengelola karyawan, kode, dan akses. */
 function bisaKelola() { return peranKu() === 'pemilik'; }
 /* Identitas karyawan (id, nama, komisi) dari kode yang dipasang; kosong untuk pemilik */
 function aku() { return peranKu() !== 'pemilik' && typeof window.__lokal.aku === 'function' ? window.__lokal.aku() : null; }
@@ -2526,11 +2624,17 @@ function tersambung() { return !!(window.__lokal && typeof window.__lokal.status
 /* Menu Log hanya ada di versi mandiri (data log ada di tab "jejak" di Google Sheet), dan tidak untuk sales */
 /* Menu Log hanya muncul kalau HP ini tersambung ke Google Sheet; log disimpan di Sheet, bukan di HP. */
 function adaLog() { return !!(window.__lokal && typeof window.__lokal.log === 'function' && tersambung()); }
-function tabsAktif() { return isSales() ? TAB_SALES : TABS.filter(function (t) { return (t.key !== 'log' || adaLog()) && (['target', 'karyawan', 'gaji', 'pengaturan'].indexOf(t.key) < 0 || !!window.__lokal) && (t.key !== 'karyawan' || bisaKelola()); }); }
+function tabsAktif() { return isSales() ? TAB_SALES : TABS.filter(function (t) { return (t.key !== 'log' || adaLog()) && (['target', 'karyawan', 'gaji', 'pengaturan'].indexOf(t.key) < 0 || !!window.__lokal) && tabBoleh(t.key); }).concat(isAdmin() && !boleh('gaji') ? [TAB_SALES[2]] : []); }
+/* Menu yang isinya tidak boleh dilihat tidak muncul. Admin tanpa akses gaji tetap melihat gajinya sendiri di menu Pendapatan. */
+function tabBoleh(key) {
+  if (key === 'karyawan') return bisaKelola();
+  if (key === 'belanja' || key === 'biaya' || key === 'laporan') return boleh('keuangan');
+  return (key !== 'gaji' && key !== 'log') || boleh(key);
+}
 /* Baris menu memuat paling banyak lima tombol supaya tidak terpotong di HP: empat menu harian, sisanya dibuka lewat Lainnya */
 var MENU_UTAMA = 4, IKON_LAINNYA = 'M4 6h16M4 12h16M4 18h16';
 var KET_MENU = { belanja: 'Catat belanja mainan, lihat batch dan HPP', biaya: 'Transport, kemasan, dan biaya lain', gaji: 'Gaji tetap, komisi, bonus target, dan pembayarannya', laporan: 'Laba rugi, per batch, per warung, arus kas, dan unduhan',
-  karyawan: 'Daftar karyawan, tarif komisi, target, dan kode pasang', log: 'Siapa mencatat dan mengubah apa', pengaturan: 'Sambungan Google Sheet, notifikasi HP, perbarui aplikasi, dan cadangan data' };
+  karyawan: 'Daftar karyawan, akses, tarif komisi, target, dan kode pasang', log: 'Siapa mencatat dan mengubah apa', pendapatan: 'Gajimu dan kapan cairnya', pengaturan: 'Sambungan Google Sheet, notifikasi HP, perbarui aplikasi, dan cadangan data' };
 function menuLain() { var t = tabsAktif(); return t.length > MENU_UTAMA + 1 ? t.slice(MENU_UTAMA) : []; }
 function openMenuLain() {
   openSheet('Menu lainnya', function (body) {
@@ -2706,7 +2810,7 @@ function onboardingCard() {
     { done: m.batches.length > 0, text: 'Catat belanja pertama. Tiap belanja punya HPP sendiri yang tercatat tetap.', btn: 'Catat belanja', act: function () { openHpp(); } },
     { done: m.titipan.length > 0, text: 'Titip rencengan pertama di warung', btn: 'Titip rencengan', act: function () { openTitip(); } }
   ];
-  if (steps.every(function (s) { return s.done; }) || !canW()) return null;
+  if (steps.every(function (s) { return s.done; }) || !bisa('warung') || !bisa('belanja') || !bisa('titip')) return null;
   var ol = h('ol', { class: 'steps' });
   var firstOpen = true;
   steps.forEach(function (s, i) {
@@ -2725,8 +2829,8 @@ function heroCard(s) {
   var has = s.pickups.length > 0 || s.biayaRows.length > 0;
   var lb = s.labaBersih;
   var st = !has ? null : lb > 0 ? pill('good', '▲', 'Untung') : lb < 0 ? pill('bad', '▼', 'Rugi') : pill('flat', '=', 'Impas');
-  var card = h('section', { class: 'card hero', 'aria-label': 'Laba bersih' });
-  card.appendChild(h('div', { class: 'eyebrow' }, 'Laba bersih · ' + namaPeriode(S.periode)));
+  var card = h('section', { class: 'card hero', 'aria-label': LB() });
+  card.appendChild(h('div', { class: 'eyebrow' }, LB() + ' · ' + namaPeriode(S.periode)));
   card.appendChild(h('div', { class: 'hero-row' }, h('div', { class: 'hero-val' }, rp(lb)), st));
   if (!has) {
     card.appendChild(h('p', { class: 'note' }, 'Belum ada rencengan yang diambil atau biaya di periode ini.'));
@@ -2743,6 +2847,7 @@ function heroCard(s) {
       'Batch-nya tidak ditemukan atau jumlah pcs batch kosong, jadi laba di atas terlalu besar. Periksa catatan belanja di menu Belanja.'
     ]));
   }
+  addKids(card, catatanGaji());
   card.appendChild(h('div', { class: 'hero-actions' },
     h('button', { type: 'button', class: 'btn primary', onclick: function () { openRincian(); } }, 'Lihat perhitungan laba')));
   return card;
@@ -2773,6 +2878,15 @@ function berandaTiles(s) {
   wrap.appendChild(h('p', { class: 'note' },
     'Rencengan yang masih di warung belum dihitung sebagai penjualan. Penjualan dan laba baru tercatat saat rencengan diambil.'));
   return wrap;
+}
+
+/* Beranda untuk admin tanpa akses modal dan laba: hanya posisi barang dan setoran */
+function posisiTiles() {
+  var m = S.model, n = Object.keys(m.wStats).filter(function (id) { return m.wStats[id].piutang > 0; }).length;
+  return h('div', { class: 'tiles' },
+    tile('Rencengan di warung', fmtNum(m.rencW), fmtNum(m.stokW3 + m.stokW5) + ' pcs'),
+    tile('Stok gudang', fmtNum(m.gudang3 + m.gudang5) + ' pcs', 'Siap dititip'),
+    tile('Belum disetor warung', rp(m.piutang), n > 0 ? n + ' warung belum lunas' : 'Semua sudah lunas'));
 }
 
 /* ---- Grafik penjualan ---- */
@@ -2931,7 +3045,7 @@ function warungBaris(w, muted) {
   var right = h('div', { class: 'row-r' }, h('b', null, fmtNum(st.stok) + ' pcs'), h('small', null, 'di warung'));
   var tap = a ? function () { openAmbil({ id: a.id }); } : function () { openTitip({ warungId: w.id }); };
   var label = (a ? 'Ambil rencengan di ' : 'Titip rencengan di ') + w.nama;
-  var open = canW() && !muted ? h('button', { type: 'button', class: 'row', style: 'flex:1 1 auto;border-bottom:0', 'aria-label': label, onclick: tap }, main, right)
+  var open = bisa(a ? 'tukar' : 'titip') && !muted ? h('button', { type: 'button', class: 'row', style: 'flex:1 1 auto;border-bottom:0', 'aria-label': label, onclick: tap }, main, right)
     : h('div', { class: 'row', style: 'flex:1 1 auto;border-bottom:0' }, main, right);
   return h('div', { style: 'display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--line)' }, open);
 }
@@ -2955,7 +3069,7 @@ function warungCard() {
   card.appendChild(h('div', { class: 'sec-row' },
     h('div', null, h('div', { class: 'card-title' }, 'Warung (' + aktif.length + ')'),
       h('div', { class: 'card-sub' }, m.warung.length ? ada + ' ada rencengan · ' + (aktif.length - ada) + ' kosong' : 'Belum ada warung')),
-    canW() ? h('button', { type: 'button', class: 'btn sm', onclick: function () { openWarung(); } }, '+ Tambah') : null));
+    bisa('warung') ? h('button', { type: 'button', class: 'btn sm', onclick: function () { openWarung(); } }, '+ Tambah') : null));
   if (!m.warung.length) {
     card.appendChild(h('div', { class: 'empty' }, h('b', null, 'Belum ada warung'), h('span', null, 'Tambahkan warung pertama untuk mulai mencatat.')));
     return card;
@@ -2980,10 +3094,12 @@ function viewBeranda() {
   addKids(box, ajakNotif());
   addKids(box, kartuIngatGaji());
   addKids(box, kartuPerluJadwal(true));
-  box.appendChild(filterCard(true));
-  box.appendChild(heroCard(s));
-  box.appendChild(chartCard(s, r));
-  box.appendChild(berandaTiles(s));
+  if (lihatUang()) {
+    box.appendChild(filterCard(true));
+    box.appendChild(heroCard(s));
+    box.appendChild(chartCard(s, r));
+    box.appendChild(berandaTiles(s));
+  } else box.appendChild(posisiTiles());
   box.appendChild(warungCard());
   return box;
 }
@@ -3120,7 +3236,7 @@ function salesOwnerCard(r) {
       var main = h('div', { class: 'row-main' },
         h('div', { class: 'row-t' }, k.nama, ' ', k.aktif === false ? pill('flat', '○', 'Nonaktif') : null),
         h('div', { class: 'row-s' }, st.baru.length + ' toko dihitung · ' + st.menunggu.length + ' menunggu rencengan pertama · ' + fmtNum(st.terjual) + ' pcs terjual · omzet ' + rp(st.omzet)),
-        h('div', { class: 'row-s' }, 'Komisi ' + rp(k.komisi) + ' per toko · bonus ' + rp(gjAngka(k.bonusTarget, GJ_BONUS)) + ' tiap ' + (gjAngka(k.targetToko, GJ_TARGET) || GJ_TARGET) + ' toko'), mulaiBaris(k));
+        h('div', { class: 'row-s' }, 'Komisi ' + rp(k.komisi) + ' per toko · bonus ' + rp(gjAngka(k.bonusTarget, GJ_BONUS)) + ' tiap ' + (gjAngka(k.targetToko, GJ_TARGET) || GJ_TARGET) + ' toko'), mulaiBaris(k), aksesBaris(k));
       var right = h('div', { class: 'row-r' }, h('b', null, rp(st.komisi)), h('small', null, 'komisi'));
       if (kelola) rows.appendChild(h('button', { type: 'button', class: 'row', 'aria-label': 'Ubah ' + k.nama, onclick: function () { openSales(k, 'sales'); } }, main, right));
       else rows.appendChild(h('div', { class: 'row' }, main, right));
@@ -3144,7 +3260,7 @@ function adminOwnerCard() {
   if (!L || typeof L.kodePasangUntuk !== 'function' || !bisaKelola()) return null;
   var sec = h('section', { class: 'card', 'aria-label': 'Admin' });
   sec.appendChild(h('div', { class: 'card-title' }, 'Admin'));
-  sec.appendChild(h('div', { class: 'card-sub' }, 'Admin membantu mencatat belanja, biaya, dan menukar rencengan. Admin melihat semua angka, termasuk laba, tetapi tidak bisa mengelola karyawan atau kode. Tiap admin punya kode sendiri, dan setiap perubahan yang ia buat tercatat atas namanya.'));
+  sec.appendChild(h('div', { class: 'card-sub' }, 'Admin membantu mencatat belanja, biaya, dan menukar rencengan. Ketuk namanya untuk mengatur apa saja yang boleh ia lihat dan kerjakan. Admin tidak bisa mengelola karyawan, kode, atau akses. Tiap admin punya kode sendiri, dan setiap perubahan yang ia buat tercatat atas namanya.'));
   var list = cleanDocs('karyawan', S.raw.karyawan || []).filter(function (k) { return k.peran === 'admin'; }).sort(function (a, b) { return String(a.nama).localeCompare(String(b.nama)); });
   if (!L.status()) sec.appendChild(alertBox('info', 'i', 'Hubungkan HP ini ke Google Sheet dulu (menu Lainnya > Pengaturan). Setelah itu admin bisa memasang aplikasi dengan kode pasangnya.'));
   if (list.length) {
@@ -3153,7 +3269,7 @@ function adminOwnerCard() {
       var nonaktif = k.aktif === false;
       var main = h('div', { class: 'row-main' },
         h('div', { class: 'row-t' }, k.nama, ' ', nonaktif ? pill('flat', '○', 'Nonaktif') : null),
-        h('div', { class: 'row-s' }, nonaktif ? 'Kodenya sudah tidak berlaku' : 'Kode pribadi aktif'), mulaiBaris(k));
+        h('div', { class: 'row-s' }, nonaktif ? 'Kodenya sudah tidak berlaku' : 'Kode pribadi aktif'), mulaiBaris(k), aksesBaris(k));
       var right = h('div', { class: 'row-r' }, pill(nonaktif ? 'flat' : 'good', nonaktif ? '○' : '✓', nonaktif ? 'Nonaktif' : 'Aktif'));
       if (canW()) rows.appendChild(h('button', { type: 'button', class: 'row', 'aria-label': 'Ubah ' + k.nama, onclick: function () { openSales(k, 'admin'); } }, main, right));
       else rows.appendChild(h('div', { class: 'row' }, main, right));
@@ -3178,6 +3294,7 @@ function viewPengaturan() {
   if (typeof window.__lokal.card !== 'function') return h('div', { class: 'stack' });
   var box = window.__lokal.card(h, toast, fmtDate), n = kartuNotif();
   if (n) box.insertBefore(n, box.children[1] || null);
+  addKids(box, kartuAkses());
   return box;
 }
 
@@ -3187,7 +3304,7 @@ function stafOwnerCard() {
   var sec = h('section', { class: 'card', 'aria-label': 'Karyawan tanpa aplikasi' });
   sec.appendChild(h('div', { class: 'card-title' }, 'Karyawan tanpa aplikasi'));
   sec.appendChild(h('div', { class: 'card-sub' }, 'Untuk karyawan yang tidak memakai aplikasi, misalnya yang menyiapkan rencengan. Mereka tidak punya kode; hanya gajinya yang dicatat.'));
-  if (!adaGaji()) { sec.appendChild(h('p', { class: 'note', style: 'margin-top:8px' }, 'Bisa dipakai setelah skrip v16 ditempel di Google Sheet.')); return sec; }
+  if (!adaGaji()) { sec.appendChild(h('p', { class: 'note', style: 'margin-top:8px' }, 'Bisa dipakai setelah skrip v19 ditempel di Google Sheet.')); return sec; }
   var list = cleanDocs('karyawan', S.raw.karyawan || []).filter(function (k) { return k.peran === 'staf'; }).sort(function (a, b) { return KOLASI_NAMA.compare(String(a.nama), String(b.nama)); });
   if (list.length) {
     var rows = h('div', { class: 'list', style: 'margin-top:6px' });
@@ -3206,6 +3323,8 @@ function stafOwnerCard() {
 /* ===== Gaji, komisi toko baru, dan bonus target (v14) =====
    Hitungannya di INTI GAJI. Skrip menghitung ulang dengan rumus yang sama saat gaji ditandai dibayar. */
 var SKRIP_GAJI = 14;
+var SKRIP_SKEMA = 19; // toko berhenti menambah target berikutnya. Skrip sebelumnya menghitung bonus dengan cara lama
+function adaTargetBaru() { return !tersambung() || versiSkrip() >= SKRIP_SKEMA; }
 function adaGaji() { return !tersambung() || versiSkrip() >= SKRIP_GAJI; }
 function bulanKini() { return S.today.slice(0, 7); }
 function biayaGaji(b) { return String(b.id).indexOf('gaji-') === 0; }
@@ -3219,9 +3338,14 @@ function gajiKar(id) {
   return C.per[id];
 }
 /* Gaji admin hanya diatur Owner, supaya tidak ada yang mengatur gajinya sendiri */
-function bolehGaji(k) { return canW() && !isSales() && (bisaKelola() || k.peran !== 'admin'); }
+function bolehGaji(k) { return bisa('gaji') && !isSales() && (bisaKelola() || k.peran !== 'admin'); }
 function peranTeks(k) { return k.peran === 'admin' ? 'Admin' : k.peran === 'staf' ? (k.tugas || 'Tanpa aplikasi') : 'Sales'; }
 function targetTeks(baru, target) { return baru + ' dari ' + target + ' toko baru'; }
+/* Toko yang berhenti tidak mengubah target sekarang, tetapi menambah target berikutnya untuk satu putaran */
+function ketTarget(dasar, tambah, tunggu) {
+  return 'Target sekarang ' + (dasar + tambah) + (tambah ? ', termasuk ' + tambah + ' toko yang berhenti di putaran sebelumnya' : '') + '. Target berikutnya ' +
+    (tunggu ? (dasar + tunggu) + ' karena ' + tunggu + ' toko berhenti.' : (tambah ? 'kembali ' : 'juga ') + dasar + '.');
+}
 function barisTarget(baru, target) { return h('div', { class: 'prog', role: 'img', 'aria-label': targetTeks(baru, target) }, h('i', { style: 'width:' + Math.min(100, Math.round(baru / target * 100)) + '%' })); }
 /* Angka gaji harus dihitung dari data terbaru, jadi menandai dibayar dan memindah toko hanya bisa saat tersinkron */
 function belumSinkron() {
@@ -3229,8 +3353,8 @@ function belumSinkron() {
   return i && i.cfg && (i.antre || i.state !== 'ok') ? 'HP ini belum tersinkron. Tunggu sampai tulisan di atas menjadi “Tersinkron”, lalu ulangi.' : '';
 }
 function skripGajiBelum() {
-  return emptyBox('Menu ini belum aktif', isSales() ? 'Pemilik perlu memasang skrip v16 di Google Sheet dulu. Setelah itu pendapatanmu muncul sendiri di sini.'
-    : 'Skrip di Google Sheet masih versi lama. Tempel skrip v16 di Apps Script, lalu Terapkan > Kelola penerapan > Edit > Versi baru. Setelah itu menu ini langsung bisa dipakai.');
+  return emptyBox('Menu ini belum aktif', isSales() ? 'Pemilik perlu memasang skrip v19 di Google Sheet dulu. Setelah itu pendapatanmu muncul sendiri di sini.'
+    : 'Skrip di Google Sheet masih versi lama. Tempel skrip v19 di Apps Script, lalu Terapkan > Kelola penerapan > Edit > Versi baru. Setelah itu menu ini langsung bisa dipakai.');
 }
 function pilihBulan(bulan, maks, onPick) {
   var kini = bulanKini();
@@ -3239,7 +3363,7 @@ function pilihBulan(bulan, maks, onPick) {
     h('div', { class: 'ph-t', role: 'status' }, h('b', null, gjNamaBulan(bulan)), h('small', null, bulan === kini ? 'Bulan ini, masih berjalan' : bulan > kini ? 'Bulan depan' : bulan === gjGeser(kini, -1) ? 'Bulan lalu' : ' ')),
     h('button', { type: 'button', class: 'btn', 'aria-label': 'Bulan berikutnya', disabled: bulan >= maks, onclick: function () { onPick(gjGeser(bulan, 1)); } }, '›'));
 }
-function kosongBulan(b) { return { bulan: b, dibayar: '', lewat: false, tetap: 0, toko: [], henti: [], komisi: 0, bonus: 0, nBonus: 0, total: 0, baru: 0, targetHenti: 0 }; }
+function kosongBulan(b) { return { bulan: b, dibayar: '', lewat: false, tetap: 0, toko: [], henti: [], komisi: 0, bonus: 0, nBonus: 0, total: 0, baru: 0, dasar: 0, tambah: 0, tunggu: [], lama: false }; }
 /* Rincian satu bulan: gaji tetap + komisi + bonus = total */
 function tabelGaji(H, m) {
   var satu = m.toko.length && m.toko.every(function (t) { return t.k === m.toko[0].k; }) ? m.toko[0].k : 0;
@@ -3257,7 +3381,7 @@ function daftarToko(judul, list, ket) {
   box.appendChild(h('div', { class: 'month-h' }, h('span', null, judul), h('span', null, String(list.length))));
   list = list.slice().sort(function (a, b) { return a.tgl < b.tgl ? 1 : a.tgl > b.tgl ? -1 : 0; });
   function baris(t) {
-    rows.appendChild(h('div', { class: 'row' }, h('div', { class: 'row-main' }, h('div', { class: 'row-t' }, namaToko(t.id)), h('div', { class: 'row-s' }, ket + ' ' + fmtDate(t.tgl))), t.k !== undefined ? h('div', { class: 'row-r' }, h('b', null, rp(t.k))) : h('div', { class: 'row-r' }, h('b', null, 'Target +1'))));
+    rows.appendChild(h('div', { class: 'row' }, h('div', { class: 'row-main' }, h('div', { class: 'row-t' }, namaToko(t.id)), h('div', { class: 'row-s' }, ket + ' ' + fmtDate(t.tgl))), t.k !== undefined ? h('div', { class: 'row-r' }, h('b', null, rp(t.k))) : h('div', { class: 'row-r' }, h('small', null, 'Target berikutnya +1'))));
   }
   (semua ? list : list.slice(0, 10)).forEach(baris);
   box.appendChild(rows);
@@ -3321,10 +3445,10 @@ function viewGaji() {
     if (!nonaktif || m.total) addKids(c, gajianBaris(k, m));
     if (m.dibayar && !(findBy(S.raw.gaji || [], k.id + '_' + B) || {}).bukti) addKids(c, buktiEl(k, B));
     if (H.sales && !m.lewat) {
-      var tg = m.dibayar || m.bulan < kini ? H.dasar + m.targetHenti : H.target;
+      var dsr = m.dasar || H.dasar, tg = dsr + m.tambah, jt = m.tunggu.length;
       c.appendChild(h('div', { style: 'margin-top:8px' }, h('b', null, targetTeks(m.baru, tg))));
       c.appendChild(barisTarget(m.baru, tg));
-      c.appendChild(h('div', { class: 'hint', style: 'margin-top:6px' }, (m.nBonus ? 'Target tercapai bulan ini, hitungan mulai lagi dari 0. ' : '') + (m.targetHenti ? 'Target ' + H.dasar + ' + ' + m.targetHenti + ' toko berhenti.' : 'Belum ada toko berhenti di hitungan ini.')));
+      c.appendChild(h('div', { class: 'hint', style: 'margin-top:6px' }, (m.nBonus ? 'Target tercapai bulan ini, hitungan mulai lagi dari 0. ' : '') + (m.lama ? 'Dibayar dengan aturan lama' + (m.tambah ? ': target ' + dsr + ' + ' + m.tambah + ' toko berhenti.' : '.') : m.tambah || jt ? (B < kini ? ketTarget(dsr, m.tambah, jt).replace('sekarang', 'waktu itu') : ketTarget(dsr, m.tambah, jt)) : 'Belum ada toko berhenti di hitungan ini.')));
     }
     var act = h('div', { class: 'hero-actions' });
     if (!m.dibayar && m.total > 0 && B <= kini && bolehGaji(k)) act.appendChild(h('button', { type: 'button', class: 'btn sm primary', 'aria-label': 'Tandai gaji ' + k.nama + ' sudah dibayar', onclick: function () { openBayarGaji(k.id, B); } }, 'Tandai sudah dibayar'));
@@ -3334,10 +3458,10 @@ function viewGaji() {
     c.appendChild(act);
     box.appendChild(c);
   });
-  if (bisaKelola() && kar.some(gjSales)) {
+  if (boleh('pemilik') && kar.some(gjSales)) {
     var punya = S.model.warung.filter(function (w) { return !!w.oleh; }).length;
     box.appendChild(h('section', { class: 'card', 'aria-label': 'Pemilik toko' }, h('div', { class: 'card-title' }, 'Toko ini milik sales siapa?'),
-      h('div', { class: 'card-sub' }, punya + ' dari ' + S.model.warung.length + ' toko sudah ditetapkan ke sales. Hanya toko yang ditetapkan yang masuk komisi dan target. Toko yang kamu cari sendiri dibiarkan saja.'),
+      h('div', { class: 'card-sub' }, punya + ' dari ' + S.model.warung.length + ' toko sudah ditetapkan ke sales. Hanya toko yang ditetapkan yang masuk komisi dan target. Toko yang tidak didapat sales dibiarkan saja.' + (isAdmin() ? ' Setiap perubahan tercatat atas namamu dan dikabarkan ke Owner.' : '')),
       canW() ? h('div', { class: 'hero-actions' }, h('button', { type: 'button', class: 'btn primary', onclick: function () { openPemilikToko(); } }, 'Atur pemilik toko')) : null));
   }
   var bl = [], b;
@@ -3564,7 +3688,7 @@ function buktiGagal(api, e) {
     : c === 'penuh' ? 'Belum tersimpan: penyimpanan HP ini penuh.' : 'Belum terkirim. Cek sinyal, lalu ketuk lagi. Tidak akan tercatat dua kali.']);
 }
 function skripBuktiBelum() {
-  guideSheet('Perlu skrip v16', 'Sejak v15, gaji hanya bisa ditandai dibayar bersama bukti transfernya, dan itu butuh skrip v16 di Google Sheet. ' + (bisaKelola() ? 'Tempel skrip v16 di Apps Script, lalu Terapkan > Kelola penerapan > Edit > Versi baru.' : 'Minta pemilik memasangnya.'), []);
+  guideSheet('Perlu skrip v19', 'Sejak v15, gaji hanya bisa ditandai dibayar bersama bukti transfernya, dan itu butuh skrip v19 di Google Sheet. ' + (bisaKelola() ? 'Tempel skrip v19 di Apps Script, lalu Terapkan > Kelola penerapan > Edit > Versi baru.' : 'Minta pemilik memasangnya.'), []);
 }
 /* Tombol yang membuka gambarnya di tempat. Kosong kalau gajinya belum dibayar. */
 function buktiEl(k, bulan) {
@@ -3639,6 +3763,10 @@ function openBayarGaji(karId, bulan) {
   var k = findBy(S.raw.karyawan, karId), H = gajiKar(karId), m = gjCari(H, bulan);
   if (!k || !m || m.dibayar || !bolehGaji(k)) return;
   if (!adaBukti()) { skripBuktiBelum(); return; }
+  if (H.sales && !adaTargetBaru()) {
+    guideSheet('Perlu skrip v19', 'Aturan target sales sudah berubah: toko yang berhenti menambah target berikutnya. Skrip di Google Sheet masih menghitung dengan aturan lama, jadi gaji sales belum bisa ditandai dibayar. ' + (bisaKelola() ? 'Tempel skrip v19 di Apps Script, lalu Terapkan > Kelola penerapan > Edit > Versi baru.' : 'Minta pemilik memasangnya.'), []);
+    return;
+  }
   var tunggak = gjTunggakan(H, bulan)[0], bk = buktiBox(), jadwal = tglGajian(karId, bulan);
   if (tunggak) {
     guideSheet('Bayar bulan sebelumnya dulu', gjNamaBulan(tunggak.bulan) + ' untuk ' + k.nama + ' belum dibayar (' + rp(tunggak.total) + '). Pembayaran harus urut supaya hitungan targetnya benar.', [{ label: 'Buka ' + gjNamaBulan(tunggak.bulan), primary: true, run: function () { S.gj.bulan = tunggak.bulan; closeSheet(); goTab('gaji'); render(); } }]);
@@ -3717,12 +3845,12 @@ function isiRincianGaji(body, H, m, k) {
   if (!m.toko.length && !m.henti.length) body.appendChild(h('p', { class: 'note' }, 'Tidak ada toko baru atau toko berhenti yang dihitung di bulan ini.'));
 }
 
-/* ---- Owner: toko ini milik sales siapa. Bisa banyak sekaligus. ---- */
+/* ---- Owner, dan Admin yang diizinkan: toko ini milik sales siapa. Bisa banyak sekaligus. ---- */
 function openPemilikToko() {
   computeModel();
-  if (!canW() || !bisaKelola()) return;
+  if (!canW() || !boleh('pemilik')) return;
   var m = S.model, sales = karyawanGaji().filter(function (k) { return gjSales(k) && k.aktif !== false; }), pilih = {}, f = 'belum', lim = 30, save;
-  if (!sales.length) { guideSheet('Atur pemilik toko', 'Belum ada sales yang aktif. Tambahkan dulu di menu Karyawan.', [{ label: 'Buka menu Karyawan', primary: true, run: function () { closeSheet(); goTab('karyawan'); } }]); return; }
+  if (!sales.length) { guideSheet('Atur pemilik toko', 'Belum ada sales yang aktif. ' + (bisaKelola() ? 'Tambahkan dulu di menu Karyawan.' : 'Owner yang menambahkan sales.'), bisaKelola() ? [{ label: 'Buka menu Karyawan', primary: true, run: function () { closeSheet(); goTab('karyawan'); } }] : []); return; }
   var terkunci = {}, pertama = {};
   (S.raw.gaji || []).forEach(function (d) { if (d.tanggalBayar) (d.daftarToko || []).forEach(function (t) { terkunci[t.id] = 1; }); });
   m.titipan.forEach(function (t) { if (!pertama[t.warungId] || t.tanggalTitip < pertama[t.warungId]) pertama[t.warungId] = t.tanggalTitip; });
@@ -3778,7 +3906,7 @@ function openPemilikToko() {
           if (!w) return null;
           var d = Object.assign({}, w, { oleh: k ? k.id : '', komisi: k ? num(k.komisi) : 0 });
           delete d.id;
-          if (tersambung()) d.aturPemilik = true;
+          if (tersambung()) d.aturPemilik = true; // dari HP admin, skrip hanya mengambil pemiliknya
           return persist('warung', id, d);
         });
       }, Promise.resolve()).then(function () { closeSheet(); toast(ids.length + ' toko ' + (k ? 'sekarang milik ' + k.nama + '.' : 'dilepas dari sales.')); }, function (e) { done(); writeFail(api, e); });
@@ -3800,7 +3928,7 @@ function viewPendapatan() {
   hero.appendChild(h('div', { class: 'eyebrow' }, (m.dibayar ? 'Pendapatan ' : 'Estimasi pendapatan ') + gjNamaBulan(B)));
   hero.appendChild(h('div', { class: 'hero-val', style: 'font-size:clamp(34px,10.5vw,52px)' }, rp(m.total)));
   hero.appendChild(h('div', { class: 'hero-row' }, m.dibayar ? pill('good', '✓', 'Sudah dibayar ' + fmtDay(m.dibayar)) : m.total > 0 ? pill('flat', '○', B < kini ? 'Belum dibayar' : 'Masih bisa bertambah') : null));
-  hero.appendChild(h('p', { class: 'note' }, 'Gaji tetap + komisi toko baru + bonus target. Angka pastinya saat gaji dibayar.'));
+  hero.appendChild(h('p', { class: 'note' }, H.sales ? 'Gaji tetap + komisi toko baru + bonus target. Angka pastinya saat gaji dibayar.' : 'Gaji tetapmu. Angka pastinya saat gaji dibayar.'));
   box.appendChild(hero);
   box.appendChild(kartuCair(meId()));
   var tc = h('section', { class: 'card', 'aria-label': 'Target toko baru' }), sisa = H.target - H.baru;
@@ -3808,12 +3936,12 @@ function viewPendapatan() {
   tc.appendChild(h('div', { style: 'margin-top:6px' }, h('b', null, targetTeks(H.baru, H.target))));
   tc.appendChild(barisTarget(H.baru, H.target));
   tc.appendChild(h('p', { class: 'note', style: 'margin-top:8px' }, h('b', null, sisa + ' toko lagi'), H.nilaiBonus ? ' untuk bonus ' + rp(H.nilaiBonus) + '. ' : ' sampai target. ', 'Hitungannya terus berjalan antar bulan, lalu mulai lagi dari 0 setelah tercapai.'));
-  if (H.henti) tc.appendChild(alertBox('', '!', H.henti + ' tokomu berhenti menitip, jadi targetnya ' + H.dasar + ' + ' + H.henti + ' = ' + H.target + ' toko.'));
-  box.appendChild(tc);
+  if (H.henti || H.tambah) tc.appendChild(alertBox('info', 'i', ketTarget(H.dasar, H.tambah, H.henti)));
+  if (H.sales) box.appendChild(tc);
   var rc = h('section', { class: 'card', 'aria-label': 'Rincian pendapatan' }, h('div', { class: 'card-title' }, 'Rincian'), pilihBulan(B, maks, pindah), h('div', { style: 'height:6px' }), tabelGaji(H, m), m.dibayar ? buktiEl(findBy(S.raw.karyawan || [], meId()) || { id: meId(), nama: '' }, B) : null);
   if (m.toko.length) rc.appendChild(daftarToko('Toko baru yang dihitung', m.toko, 'Rencengan pertama'));
   if (m.henti.length) rc.appendChild(daftarToko('Toko berhenti', m.henti, 'Berhenti'));
-  if (!m.toko.length && !m.henti.length) rc.appendChild(h('p', { class: 'note', style: 'margin-top:8px' }, 'Belum ada toko baru yang dihitung di bulan ini. Toko dihitung saat menerima rencengan pertama.'));
+  if (H.sales && !m.toko.length && !m.henti.length) rc.appendChild(h('p', { class: 'note', style: 'margin-top:8px' }, 'Belum ada toko baru yang dihitung di bulan ini. Toko dihitung saat menerima rencengan pertama.'));
   box.appendChild(rc);
   var tunggu = S.model.warung.filter(function (w) { return w.oleh === meId() && w.status !== 'nonaktif' && !S.model.wStats[w.id].last; });
   if (tunggu.length) box.appendChild(h('section', { class: 'card', 'aria-label': 'Menunggu rencengan pertama' }, h('div', { class: 'card-title' }, 'Menunggu rencengan pertama'), h('div', { class: 'card-sub' }, 'Belum dihitung sampai rencengan pertamanya dititip.'),
@@ -3832,7 +3960,7 @@ var JEJAK_KOLEKSI = { gaji: 'Gaji', hpp: 'Belanja', pengeluaran: 'Biaya', warung
 var JEJAK_AKSI = { tambah: 'menambah', ubah: 'mengubah', hapus: 'menghapus', ambil: 'mengambil rencengan di', foto: 'mengganti foto', 'batal-ambil': 'membatalkan pengambilan di' };
 var JEJAK_KOLEKSI_KECIL = { gaji: 'gaji tetap', hpp: 'belanja', pengeluaran: 'biaya', warung: 'warung', titipan: 'titipan', karyawan: 'karyawan', target: 'target', jadwal: 'hari kerja' };
 /* Aksi yang kalimatnya sudah lengkap tanpa nama jenis catatan */
-var JEJAK_KALIMAT = { ambil: 'menukar rencengan', 'batal-ambil': 'membatalkan penukaran', halangan: 'melapor berhalangan', 'batal-halangan': 'membatalkan laporan berhalangan', 'urus-halangan': 'mengurus laporan berhalangan', bayar: 'menandai gaji sudah dibayar', 'batal-bayar': 'membatalkan pembayaran gaji', 'pemilik-toko': 'mengatur pemilik toko', bukti: 'melampirkan bukti transfer gaji' };
+var JEJAK_KALIMAT = { ambil: 'menukar rencengan', 'batal-ambil': 'membatalkan penukaran', halangan: 'melapor berhalangan', 'batal-halangan': 'membatalkan laporan berhalangan', 'urus-halangan': 'mengurus laporan berhalangan', bayar: 'menandai gaji sudah dibayar', 'batal-bayar': 'membatalkan pembayaran gaji', 'pemilik-toko': 'mengatur pemilik toko', akses: 'mengatur akses', bukti: 'melampirkan bukti transfer gaji' };
 var LOG_HALAMAN = 50;
 function pelakuLog(x) {
   if (x.siapa === 'pemilik') return 'Owner';
@@ -4227,7 +4355,7 @@ function kartuNotif() {
   if (k === 'putus' || ((k === 'skrip' || k === 'belum') && !own)) return null;
   var c = h('section', { class: 'card', 'aria-label': 'Notifikasi HP' }, h('div', { class: 'card-title' }, 'Notifikasi HP')), act = h('div', { class: 'hero-actions' });
   function tulis(t) { c.appendChild(h('div', { class: 'card-sub' }, t)); }
-  if (k === 'skrip') { tulis('Belum aktif. Tempel skrip v16 di Apps Script dan jalankan izinkanNotifikasi. Langkahnya ada di PASANG-V16.'); return c; }
+  if (k === 'skrip') { tulis('Belum aktif. Tempel skrip v19 di Apps Script dan jalankan izinkanNotifikasi. Langkahnya ada di PASANG-V16.md (paket v16).'); return c; }
   if (k === 'belum') {
     tulis('Satu langkah lagi: masukkan pengaturan Firebase. Cukup sekali, dari laptop atau HP Owner. Setelah itu semua HP bisa menyalakan notifikasi.');
     act.appendChild(h('button', { type: 'button', class: 'btn primary', onclick: openPasangFirebase }, 'Masukkan pengaturan Firebase'));
@@ -4354,8 +4482,8 @@ function daftarKaryawan() {
 }
 function belumAdaTarget() {
   var teks = !tersambung() ? 'Hubungkan HP ini ke Google Sheet dulu lewat kartu “Sinkron antar HP” di menu Lainnya > Pengaturan.'
-    : isSales() ? 'Pemilik perlu memasang skrip v16 di Google Sheet dulu. Setelah itu target dan tombol Tukar muncul sendiri di sini.'
-    : 'Skrip di Google Sheet masih versi lama. Tempel skrip v16 di Apps Script lalu Terapkan > Kelola penerapan > Edit > Versi baru. Setelah itu menu ini langsung bisa dipakai.';
+    : isSales() ? 'Pemilik perlu memasang skrip v19 di Google Sheet dulu. Setelah itu target dan tombol Tukar muncul sendiri di sini.'
+    : 'Skrip di Google Sheet masih versi lama. Tempel skrip v19 di Apps Script lalu Terapkan > Kelola penerapan > Edit > Versi baru. Setelah itu menu ini langsung bisa dipakai.';
   return emptyBox('Target belum aktif', teks, !tersambung() ? h('button', { type: 'button', class: 'btn primary', onclick: function () { goTab('pengaturan'); } }, 'Buka Pengaturan') : null);
 }
 function kemajuan(rows) {
@@ -4398,6 +4526,7 @@ function isiTarget(x, hari) {
 }
 function tombolKunjungi(o, cls) {
   var a = S.model.wStats[o.warungId].aktif;
+  if (!bisa(a ? 'tukar' : 'titip')) return null;
   return a ? h('button', { type: 'button', class: cls, 'aria-label': 'Tukar rencengan di ' + o.warungNama, onclick: function () { openAmbil({ id: a.id }); } }, 'Tukar')
     : h('button', { type: 'button', class: cls, 'aria-label': 'Titip rencengan di ' + o.warungNama, onclick: function () { openTitip({ warungId: o.warungId }); } }, 'Titip');
 }
@@ -4405,7 +4534,7 @@ function tombolHalangan(o) { return h('button', { type: 'button', class: 'btn sm
 
 /* ---- Notifikasi admin: warung yang berhalangan dan perlu dijadwalkan ulang ---- */
 function kartuPerluJadwal(ringkas) {
-  if (isSales() || !adaTarget() || !S.target.perlu.length) return null;
+  if (isSales() || !boleh('target') || !adaTarget() || !S.target.perlu.length) return null;
   var list = S.target.perlu, lim = ringkas ? 3 : (S.lim.perlu || KUNJ_HALAMAN);
   var card = h('section', { class: 'card perlu', 'aria-label': 'Perlu dijadwalkan ulang' });
   card.appendChild(h('div', { class: 'card-title' }, 'Perlu dijadwalkan ulang (' + list.length + ')'));
@@ -4441,7 +4570,7 @@ function viewTarget() {
   var card = h('section', { class: 'card', 'aria-label': 'Target kunjungan' });
   card.appendChild(h('div', { class: 'card-title' }, 'Target kunjungan'));
   card.appendChild(h('div', { class: 'card-sub' }, 'Warung yang harus ditukar tiap karyawan hari itu. Yang belum selesai pindah sendiri ke hari kerja berikutnya.'));
-  if (canW()) card.appendChild(h('div', { class: 'hero-actions' },
+  if (bisa('target')) card.appendChild(h('div', { class: 'hero-actions' },
     h('button', { type: 'button', class: 'btn primary', onclick: function () { openBuatTarget({ tanggal: D }); } }, '+ Buat target'),
     h('button', { type: 'button', class: 'btn', onclick: function () { openHariKerja(); } }, 'Atur hari kerja')));
   var beda = daysBetween(S.today, D);
@@ -4471,14 +4600,14 @@ function viewTarget() {
         var act = null;
         if (x.o.status === 'buka' && canW()) act = h('div', { class: 'wc-act' },
           k.id === me && x.st === 'buka' && D === S.today ? [tombolKunjungi(x.o, 'btn sm primary'), tombolHalangan(x.o)] : null,
-          h('button', { type: 'button', class: 'btn sm', 'aria-label': 'Ubah target ' + x.o.warungNama, onclick: function () { openUbahTarget(x.o); } }, 'Ubah'));
+          !bisa('target') ? null : h('button', { type: 'button', class: 'btn sm', 'aria-label': 'Ubah target ' + x.o.warungNama, onclick: function () { openUbahTarget(x.o); } }, 'Ubah'));
         list.appendChild(h('div', { class: 'row', style: 'align-items:flex-start' }, h('div', { class: 'row-main' }, isiTarget(x, D), act)));
       });
       c.appendChild(list);
     } else {
-      c.appendChild(h('p', { class: 'note', style: 'margin-top:8px' }, !kerja.length ? 'Atur hari kerjanya dulu, lalu pilih warung yang harus dikunjungi.'
+      c.appendChild(h('p', { class: 'note', style: 'margin-top:8px' }, !kerja.length ? (boleh('target') ? 'Atur hari kerjanya dulu, lalu pilih warung yang harus dikunjungi.' : 'Hari kerjanya belum diatur.')
         : kerja.indexOf(hariKe(D)) < 0 ? NAMA_HARI[hariKe(D)] + ' bukan hari kerjanya.' : D < S.today ? 'Tidak ada target di hari ini.' : 'Belum ada target untuk hari ini.'));
-      if (canW() && k.aktif && D >= S.today && (!kerja.length || kerja.indexOf(hariKe(D)) >= 0)) c.appendChild(h('div', { class: 'hero-actions' },
+      if (bisa('target') && k.aktif && D >= S.today && (!kerja.length || kerja.indexOf(hariKe(D)) >= 0)) c.appendChild(h('div', { class: 'hero-actions' },
         h('button', { type: 'button', class: 'btn sm', 'aria-label': 'Buat target untuk ' + k.nama, onclick: function () { openBuatTarget({ karyawan: k.id, tanggal: D }); } }, 'Buat target')));
     }
     if (luar.length) {
@@ -4494,13 +4623,13 @@ function viewTarget() {
     box.appendChild(c);
   });
   if (!daftarKaryawan().some(function (k) { return k.sales && k.aktif; })) box.appendChild(h('p', { class: 'note' }, ada ? (isAdmin() ? 'Belum ada sales. Pemilik yang menambahkan sales.' : 'Belum ada sales. Tambahkan di menu Lainnya > Karyawan.')
-    : (isAdmin() ? 'Belum ada sales. Pemilik yang menambahkan sales. Kamu juga bisa' : 'Belum ada sales. Tambahkan di menu Lainnya > Karyawan, atau') + ' buat target untuk dirimu sendiri lewat “+ Buat target”.'));
+    : (isAdmin() ? 'Belum ada sales. Pemilik yang menambahkan sales. ' + (boleh('target') ? 'Kamu juga bisa' : '') : 'Belum ada sales. Tambahkan di menu Lainnya > Karyawan, atau') + (boleh('target') ? ' buat target untuk dirimu sendiri lewat “+ Buat target”.' : '')));
   return box;
 }
 
 /* ---- Menu Target untuk sales ---- */
 function kartuBawahSales(box) {
-  addKids(box, kartuNotif());
+  addKids(box, [kartuNotif(), kartuAkses()]);
   if (window.__lokal && typeof window.__lokal.salesCard === 'function') box.appendChild(window.__lokal.salesCard(h, toast));
   if (window.__lokal && typeof window.__lokal.versiCard === 'function') box.appendChild(window.__lokal.versiCard(h, toast));
 }
@@ -4536,7 +4665,7 @@ function viewTargetSales() {
     });
     sc.appendChild(sl); box.appendChild(sc);
   }
-  if (canW()) box.appendChild(h('section', { class: 'card', 'aria-label': 'Di luar target' },
+  if (bisa('tukar')) box.appendChild(h('section', { class: 'card', 'aria-label': 'Di luar target' },
     h('div', { class: 'card-title' }, 'Mau menukar di luar target?'),
     h('div', { class: 'card-sub' }, 'Selesaikan target dulu. Warung lain boleh ditukar, tetapi alasannya wajib diisi.'),
     h('div', { class: 'hero-actions' }, h('button', { type: 'button', class: 'btn', onclick: function () { S.cari.f = 'ada'; S.cari.urut = 'lama'; goTab('warung'); } }, 'Pilih warung lain'))));
@@ -4617,7 +4746,7 @@ function chipTanggal(hari, nilai, onPilih) {
 }
 
 function openHariKerja() {
-  if (!canW()) return;
+  if (!bisa('target')) return;
   var ubah = {}, host = h('div', { class: 'stack' });
   function gambar() {
     host.textContent = '';
@@ -4644,7 +4773,7 @@ function openHariKerja() {
 /* Buat target baru: pilih karyawan, tanggal, lalu centang warungnya. opts.ulang = menjadwalkan ulang satu warung yang berhalangan. */
 function openBuatTarget(opts) {
   opts = opts || {};
-  if (!canW()) return;
+  if (!bisa('target')) return;
   computeModel();
   var ulang = opts.ulang || null, m = S.model, T = S.target;
   var aktif = m.warung.filter(function (w) { return w.status !== 'nonaktif'; });
@@ -4721,7 +4850,7 @@ function openBuatTarget(opts) {
 
 /* Memindah atau menghapus satu target yang belum dikerjakan */
 function openUbahTarget(o) {
-  if (!canW()) return;
+  if (!bisa('target')) return;
   var kar = pilihKaryawan(o.karyawan), tgl = o.efektif, host = h('div');
   function gambar() {
     var hari = S.target.jadwal[kar.value] || [], ops = hariKerjaBerikut(S.today, hari, 8);
@@ -4803,7 +4932,7 @@ function viewLabaWarung() {
 /* ===== Rincian satu warung: hasil per periode dan riwayat penukaran (v9). Sales melihat hasil tukar tanpa laba, HPP, dan uang orang lain. ===== */
 function openDetail(id, periode, rentang) {
   computeModel();
-  var m = S.model, w = m.wMap[id], kar = isSales();
+  var m = S.model, w = m.wMap[id], kar = isSales(), uang = lihatUang();
   if (!w) return;
   var st = m.wStats[id], key = periode || 'semua', R = { dari: rentang ? rentang.dari : '', sampai: rentang ? rentang.sampai : '' }, lim = KUNJ_HALAMAN;
   var semua = m.pickups.filter(function (v) { return v.warungId === id; }); // terbaru dulu
@@ -4820,7 +4949,7 @@ function openDetail(id, periode, rentang) {
     if (st.piutang > 0 && !kar) info.appendChild(h('div', { class: 'note' }, h('b', null, 'Belum disetor ' + rp(st.piutang))));
     body.appendChild(info);
     var maps = mapsLink(w.lokasi, 'btn', 'Buka di Google Maps', w.nama);
-    body.appendChild(maps ? h('div', null, maps) : h('div', { class: 'hint' }, 'Belum ada titik lokasi.' + (kar && w.oleh !== meId() ? '' : ' Tambahkan lewat tombol Ubah saat kamu berada di warungnya.')));
+    body.appendChild(maps ? h('div', null, maps) : h('div', { class: 'hint' }, 'Belum ada titik lokasi.' + ((kar && w.oleh !== meId()) || !boleh('warung') ? '' : ' Tambahkan lewat tombol Ubah saat kamu berada di warungnya.')));
     var host = h('div', { class: 'stack' });
     body.appendChild(host);
     gambar();
@@ -4837,14 +4966,14 @@ function openDetail(id, periode, rentang) {
         tile('Penukaran', o.n + ' kali', 'Rata-rata ' + fmtNum(list.reduce(function (x, v) { return x + v.hari; }, 0) / o.n) + ' hari di warung'),
         tile('Terjual', fmtNum(o.terjual) + ' pcs', o.pcs > 0 ? fmtPct(o.terjual / o.pcs, 0) + ' dari ' + fmtNum(o.pcs) + ' pcs' : '')));
       else host.appendChild(h('div', { class: 'tiles' },
-        tile('Laba kotor', rp(o.labaKotor), 'Rata-rata ' + rp(o.labaKotor / o.n) + ' per penukaran'),
+        !uang ? null : tile('Laba kotor', rp(o.labaKotor), 'Rata-rata ' + rp(o.labaKotor / o.n) + ' per penukaran'),
         tile('Penukaran', o.n + ' kali', 'Rata-rata ' + fmtNum(list.reduce(function (x, v) { return x + v.hari; }, 0) / o.n) + ' hari di warung'),
         tile('Terjual', fmtNum(o.terjual) + ' pcs', o.pcs > 0 ? fmtPct(o.terjual / o.pcs, 0) + ' dari ' + fmtNum(o.pcs) + ' pcs' : ''),
         tile('Setoran', rp(o.setoran), o.pend - o.setoran > 0 ? 'Kurang ' + rp(o.pend - o.setoran) : o.pend - o.setoran < 0 ? 'Lebih ' + rp(o.setoran - o.pend) : 'Pas sesuai hitungan')));
-      if (!kar) host.appendChild(reportTable([
+      if (uang) host.appendChild(reportTable([
         { l: 'Omzet', v: rp(o.omzet) }, { l: 'Bagian warung', v: rp(-o.bagian) }, { l: 'Modal mainan terjual (HPP)', v: rp(-o.hppT) },
         { l: 'Rusak atau hilang (' + fmtNum(o.rusak) + ' pcs)', v: rp(-o.rugi) }, { l: 'Laba kotor', v: rp(o.labaKotor), cls: 'total' }]));
-      if (o.noHpp && !kar) host.appendChild(alertBox('', '!', o.noHpp + ' penukaran belum punya HPP, jadi labanya terlalu besar.'));
+      if (o.noHpp && uang) host.appendChild(alertBox('', '!', o.noHpp + ' penukaran belum punya HPP, jadi labanya terlalu besar.'));
       host.appendChild(h('div', { class: 'card-title' }, 'Riwayat penukaran'));
       var rows = h('div', { class: 'list' });
       list.slice(0, lim).forEach(function (v) {
@@ -4856,16 +4985,16 @@ function openDetail(id, periode, rentang) {
           v.catatan ? h('div', { class: 'row-s clamp2' }, 'Catatan: ' + v.catatan) : null,
           !kar && v.raw.olehAmbil ? h('div', { class: 'row-s' }, 'Ditukar oleh ' + namaKaryawan(v.raw.olehAmbil) + (v.raw.remarkLuar ? ' · di luar target: ' + v.raw.remarkLuar : '')) : null,
           jejakBaris('titipan', v.id)),
-          kar ? null : h('div', { class: 'row-r' }, h('b', { class: kelasLaba(v.labaKotor) }, rp(v.labaKotor)), h('small', null, 'laba kotor'))];
-        rows.appendChild(canW() && !kar ? h('button', { type: 'button', class: 'row', 'aria-label': 'Ubah penukaran ' + fmtDate(v.tanggalAmbil), onclick: function () { openAmbil({ edit: v }); } }, isi) : h('div', { class: 'row' }, isi));
+          !uang ? null : h('div', { class: 'row-r' }, h('b', { class: kelasLaba(v.labaKotor) }, rp(v.labaKotor)), h('small', null, 'laba kotor'))];
+        rows.appendChild(bisa('tukar') && !kar ? h('button', { type: 'button', class: 'row', 'aria-label': 'Ubah penukaran ' + fmtDate(v.tanggalAmbil), onclick: function () { openAmbil({ edit: v }); } }, isi) : h('div', { class: 'row' }, isi));
       });
       host.appendChild(rows);
       if (list.length > lim) host.appendChild(h('button', { type: 'button', class: 'btn block', onclick: function () { lim += KUNJ_HALAMAN; gambar(); } }, 'Tampilkan lagi (sisa ' + (list.length - lim) + ')'));
     }
   }, function (foot, api) {
-    if (canW() && (!kar || w.oleh === meId())) foot.appendChild(h('button', { type: 'button', class: 'btn', onclick: function () { openWarung(w); } }, 'Ubah'));
+    if (bisa('warung') && (!kar || w.oleh === meId())) foot.appendChild(h('button', { type: 'button', class: 'btn', onclick: function () { openWarung(w); } }, 'Ubah'));
     foot.appendChild(h('button', { type: 'button', class: 'btn', onclick: api.close }, 'Tutup'));
-    if (canW() && w.status !== 'nonaktif' && bolehTukar()) foot.appendChild(st.aktif
+    if (bisa(st.aktif ? 'tukar' : 'titip') && w.status !== 'nonaktif' && bolehTukar()) foot.appendChild(st.aktif
       ? h('button', { type: 'button', class: 'btn primary', onclick: function () { openAmbil({ id: st.aktif.id }); } }, kar ? 'Tukar' : 'Ambil rencengan')
       : h('button', { type: 'button', class: 'btn primary', onclick: function () { openTitip({ warungId: id }); } }, 'Titip rencengan'));
   });
@@ -4905,8 +5034,8 @@ function warungKartu(w) {
   act.appendChild(h('button', { type: 'button', class: 'btn sm', 'aria-label': 'Riwayat dan hasil ' + w.nama, onclick: function () { openDetail(w.id); } }, 'Riwayat'));
   addKids(act, mapsLink(w.lokasi, 'btn sm', 'Maps', w.nama));
   if (canW()) {
-    if (!kar || w.oleh === meId()) act.appendChild(h('button', { type: 'button', class: 'btn sm', 'aria-label': 'Ubah ' + w.nama, onclick: function () { openWarung(w); } }, 'Ubah'));
-    if (!nonaktif && (bolehTukar() || (w.oleh === meId() && !st.last))) {
+    if (boleh('warung') && (!kar || w.oleh === meId())) act.appendChild(h('button', { type: 'button', class: 'btn sm', 'aria-label': 'Ubah ' + w.nama, onclick: function () { openWarung(w); } }, 'Ubah'));
+    if (!nonaktif && boleh(a ? 'tukar' : 'titip') && (bolehTukar() || (w.oleh === meId() && !st.last))) {
       act.appendChild(a
         ? h('button', { type: 'button', class: 'btn sm primary', 'aria-label': (kar ? 'Tukar' : 'Ambil') + ' rencengan di ' + w.nama, onclick: function () { openAmbil({ id: a.id }); } }, kar ? 'Tukar' : 'Ambil rencengan')
         : h('button', { type: 'button', class: 'btn sm primary', 'aria-label': 'Titip rencengan di ' + w.nama, onclick: function () { openTitip({ warungId: w.id }); } }, 'Titip rencengan'));
@@ -4918,7 +5047,7 @@ function warungKartu(w) {
 function viewWarung() {
   var m = S.model, C = S.cari;
   var box = h('div', { class: 'stack' }), kar = isSales(), me = meId();
-  if (kar) C.mode = 'daftar';
+  if (!lihatUang()) C.mode = 'daftar';
   else box.appendChild(seg([{ key: 'daftar', label: 'Daftar warung' }, { key: 'laba', label: 'Laba per warung' }], C.mode, function (k) { C.mode = k; render(); }, 'Tampilan menu Warung'));
   if (C.mode === 'laba') { box.appendChild(viewLabaWarung()); return box; }
   var byNama = function (a, b) { return KOLASI_NAMA.compare(String(a.nama), String(b.nama)); };
@@ -4939,7 +5068,7 @@ function viewWarung() {
   head.appendChild(h('div', { class: 'sec-row' },
     h('div', null, h('div', { class: 'card-title' }, 'Warung (' + aktif.length + ')'),
       h('div', { class: 'card-sub' }, kar ? 'Lihat, tukar, atau daftarkan warung baru' : berhenti.length ? aktif.length + ' aktif · ' + berhenti.length + ' berhenti menitip' : 'Cari, ubah identitas, atau titip dan ambil rencengan')),
-    canW() ? h('button', { type: 'button', class: 'btn sm', onclick: function () { openWarung(); } }, kar ? '+ Warung baru' : '+ Tambah') : null));
+    bisa('warung') ? h('button', { type: 'button', class: 'btn sm', onclick: function () { openWarung(); } }, kar ? '+ Warung baru' : '+ Tambah') : null));
   var inp = h('input', { type: 'search', id: 'cariWarung', class: 'inp cari', placeholder: 'Cari nama, alamat, catatan', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '80', 'aria-label': 'Cari warung berdasarkan nama, alamat, atau catatan', value: C.q });
   head.appendChild(h('div', { style: 'margin-top:10px' }, inp));
   var chipHost = h('div', { class: 'chips', style: 'margin-top:10px', role: 'group', 'aria-label': 'Saring daftar warung' });
@@ -4986,7 +5115,7 @@ function viewWarung() {
       : 'Tidak ada warung yang cocok.';
     if (!m.warung.length) {
       host.appendChild(h('section', { class: 'card' }, h('div', { class: 'empty' }, h('b', null, 'Belum ada warung'), h('span', null, 'Tambahkan warung pertama untuk mulai mencatat.'),
-        canW() ? h('button', { type: 'button', class: 'btn primary', onclick: function () { openWarung(); } }, '+ Tambah warung') : null)));
+        bisa('warung') ? h('button', { type: 'button', class: 'btn primary', onclick: function () { openWarung(); } }, '+ Tambah warung') : null)));
       return;
     }
     if (!hasil.length) {
@@ -5029,25 +5158,25 @@ function viewKunjungan() {
   var m = S.model;
   var box = h('div', { class: 'stack' });
   var siap = kelasSiap(m);
-  if (canW()) {
+  if (bisa('titip')) { // tukar selalu butuh izin titip
     box.appendChild(h('div', { class: 'acts' },
       h('button', { type: 'button', class: 'btn primary act', onclick: function () { openTitip(); } },
         h('b', null, 'Titip rencengan baru'), h('small', null, siap.length ? 'Stok: ' + fmtNum(m.gudang3 + m.gudang5) + ' pcs di gudang' : 'Stok gudang belum cukup')),
-      h('button', { type: 'button', class: 'btn act', disabled: m.aktif.length === 0, onclick: function () { openAmbil(); } },
+      !boleh('tukar') ? null : h('button', { type: 'button', class: 'btn act', disabled: m.aktif.length === 0, onclick: function () { openAmbil(); } },
         h('b', null, 'Ambil rencengan lama'), h('small', null, m.aktif.length ? 'Hitung sisa mainan' : 'Belum ada yang dititip'))));
     if (!m.batches.length) {
-      box.appendChild(alertBox('', '!', [h('b', null, 'Belum ada belanja. '), 'Catat belanja dulu di menu Belanja. Mainan dari tiap belanja menjadi stok yang bisa dititipkan. ',
-        h('button', { type: 'button', class: 'btn ghost sm', onclick: function () { openHpp(); } }, 'Catat belanja')]));
+      box.appendChild(alertBox('', '!', [h('b', null, 'Belum ada belanja. '), '' + (boleh('belanja') ? 'Catat belanja dulu di menu Belanja. ' : 'Kabari Owner. ') + 'Mainan dari tiap belanja menjadi stok yang bisa dititipkan. ',
+        !boleh('belanja') ? null : h('button', { type: 'button', class: 'btn ghost sm', onclick: function () { openHpp(); } }, 'Catat belanja')]));
     } else if (!siap.length) {
-      box.appendChild(alertBox('', '!', [h('b', null, 'Stok gudang kurang dari satu rencengan. '), 'Gabungan semua belanja belum sampai ' + ISI_MIN + ' mainan (isi rencengan paling sedikit). Catat belanja baru supaya bisa menitip lagi. ',
-        h('button', { type: 'button', class: 'btn ghost sm', onclick: function () { openHpp(); } }, 'Catat belanja')]));
+      box.appendChild(alertBox('', '!', [h('b', null, 'Stok gudang kurang dari satu rencengan. '), 'Gabungan semua belanja belum sampai ' + ISI_MIN + ' mainan (isi rencengan paling sedikit). ' + (boleh('belanja') ? 'Catat belanja baru supaya bisa menitip lagi. ' : 'Kabari Owner supaya belanja dicatat. '),
+        !boleh('belanja') ? null : h('button', { type: 'button', class: 'btn ghost sm', onclick: function () { openHpp(); } }, 'Catat belanja')]));
     }
   }
 
   var ac = h('section', { class: 'card', 'aria-label': 'Rencengan di warung' });
   ac.appendChild(h('div', { class: 'card-title' }, 'Di warung sekarang'));
   ac.appendChild(h('div', { class: 'card-sub' }, m.aktif.length
-    ? m.rencW + ' rencengan (' + fmtNum(m.stokW3 + m.stokW5) + ' pcs) di ' + m.aktif.length + ' warung.' + (canW() ? ' Ketuk untuk mengambil.' : '')
+    ? m.rencW + ' rencengan (' + fmtNum(m.stokW3 + m.stokW5) + ' pcs) di ' + m.aktif.length + ' warung.' + (bisa('tukar') ? ' Ketuk untuk mengambil.' : '')
     : 'Belum ada rencengan yang dititip.'));
   if (m.aktif.length) {
     var al = h('div', { class: 'list', style: 'margin-top:6px' });
@@ -5060,13 +5189,13 @@ function viewKunjungan() {
         h('div', { class: 'row-s' }, 'Dititip ' + fmtDate(a.tanggalTitip) + (a.hari > 0 ? ' (' + a.hari + ' hari lalu)' : ' (hari ini)')),
         jejakBaris('titipan', a.id));
       var right = h('div', { class: 'row-r' }, h('b', null, fmtNum(a.pcs) + ' pcs'), h('small', null, 'nilai jual ' + rp(a.potensi)));
-      if (canW()) al.appendChild(h('button', { type: 'button', class: 'row', 'aria-label': 'Ambil rencengan di ' + a.warungNama, onclick: function () { openAmbil({ id: a.id }); } }, main, right));
+      if (bisa('tukar')) al.appendChild(h('button', { type: 'button', class: 'row', 'aria-label': 'Ambil rencengan di ' + a.warungNama, onclick: function () { openAmbil({ id: a.id }); } }, main, right));
       else al.appendChild(h('div', { class: 'row' }, main, right));
     });
     ac.appendChild(al);
     var lagiA = tombolLagi('aktif', m.aktif.length, Math.min(limA, m.aktif.length));
     if (lagiA) ac.appendChild(lagiA);
-    if (canW()) ac.appendChild(h('p', { class: 'note', style: 'margin-top:8px' }, 'Perlu mengubah jumlah rencengan yang sudah dititip? Ubah lewat menu Ambil rencengan lama, lalu pilih “Ubah titipan”.'));
+    if (bisa('tukar')) ac.appendChild(h('p', { class: 'note', style: 'margin-top:8px' }, 'Perlu mengubah jumlah rencengan yang sudah dititip? Ubah lewat menu Ambil rencengan lama, lalu pilih “Ubah titipan”.'));
   }
   box.appendChild(ac);
 
@@ -5089,12 +5218,12 @@ function viewKunjungan() {
       tampilR += 1;
       var main = h('div', { class: 'row-main' },
         h('div', { class: 'row-t' }, fmtDay(v.tanggal) + ' · ' + v.warungNama),
-        h('div', { class: 'row-s' }, rencLabel(v) + ' · ' + v.batchLabel + ' ', v.noHpp ? pill('warn', '!', 'HPP belum ada') : null),
-        h('div', { class: 'row-s' }, 'Terjual ' + v.terjual + ' dari ' + v.pcs + ' pcs · omzet ' + rp(v.omzet) + ' · laba kotor ' + rp(v.labaKotor)),
+        h('div', { class: 'row-s' }, rencLabel(v) + ' · ' + v.batchLabel + ' ', v.noHpp && lihatUang() ? pill('warn', '!', 'HPP belum ada') : null),
+        h('div', { class: 'row-s' }, 'Terjual ' + v.terjual + ' dari ' + v.pcs + ' pcs · omzet ' + rp(v.omzet) + (lihatUang() ? ' · laba kotor ' + rp(v.labaKotor) : '')),
         jejakBaris('titipan', v.id));
       var right = h('div', { class: 'row-r' }, h('b', null, rp(v.setoran)),
         h('small', null, v.piutang > 0 ? 'Kurang ' + rp(v.piutang) : v.piutang < 0 ? 'Lebih ' + rp(-v.piutang) : 'Setoran pas'));
-      if (canW()) list.appendChild(h('button', { type: 'button', class: 'row', onclick: function () { openAmbil({ edit: v }); } }, main, right));
+      if (bisa('tukar')) list.appendChild(h('button', { type: 'button', class: 'row', onclick: function () { openAmbil({ edit: v }); } }, main, right));
       else list.appendChild(h('div', { class: 'row' }, main, right));
     });
   });
@@ -5109,7 +5238,7 @@ function viewKunjungan() {
 function viewBelanja() {
   var m = S.model;
   var box = h('div', { class: 'stack' });
-  if (canW()) box.appendChild(h('button', { type: 'button', class: 'btn primary block', onclick: function () { openHpp(); } }, '+ Catat belanja (batch baru)'));
+  if (bisa('belanja')) box.appendChild(h('button', { type: 'button', class: 'btn primary block', onclick: function () { openHpp(); } }, '+ Catat belanja (batch baru)'));
   var totalBelanja = m.batches.reduce(function (a, b) { return a + b.total; }, 0);
   var totalLaba = m.batches.reduce(function (a, b) { return a + b.labaKotor; }, 0);
   box.appendChild(h('div', { class: 'tiles' },
@@ -5210,9 +5339,9 @@ function openBatch(id) {
     }
     body.appendChild(hist);
   }, function (foot, api) {
-    if (canW()) foot.appendChild(h('button', { type: 'button', class: 'btn', 'aria-label': 'Ubah belanja batch ini', onclick: function () { openHpp({ edit: b }); } }, 'Ubah'));
+    if (bisa('belanja')) foot.appendChild(h('button', { type: 'button', class: 'btn', 'aria-label': 'Ubah belanja batch ini', onclick: function () { openHpp({ edit: b }); } }, 'Ubah'));
     foot.appendChild(h('button', { type: 'button', class: 'btn', onclick: api.close }, 'Tutup'));
-    if (canW() && m.stok[b.kelas] && m.stok[b.kelas].siap) foot.appendChild(h('button', { type: 'button', class: 'btn primary', 'aria-label': 'Titip rencengan Rp' + fmtNum(b.kelas), onclick: function () { openTitip({ kelas: b.kelas }); } }, 'Titip rencengan'));
+    if (bisa('titip') && m.stok[b.kelas] && m.stok[b.kelas].siap) foot.appendChild(h('button', { type: 'button', class: 'btn primary', 'aria-label': 'Titip rencengan Rp' + fmtNum(b.kelas), onclick: function () { openTitip({ kelas: b.kelas }); } }, 'Titip rencengan'));
   });
 }
 
@@ -5220,12 +5349,13 @@ function openBatch(id) {
 function viewBiaya() {
   var m = S.model;
   var box = h('div', { class: 'stack' });
-  if (canW()) box.appendChild(h('button', { type: 'button', class: 'btn primary block', onclick: function () { openBiaya(); } }, '+ Catat biaya'));
+  if (bisa('biaya')) box.appendChild(h('button', { type: 'button', class: 'btn primary block', onclick: function () { openBiaya(); } }, '+ Catat biaya'));
   var mr = periodRange('bulan', S.today);
   var sBulan = summarize(m, mr[0], mr[1]);
   var totalAll = m.biaya.reduce(function (a, b) { return a + b.jumlah; }, 0);
   box.appendChild(h('div', { class: 'tiles' }, tile('Biaya bulan ini', rp(sBulan.biaya), sBulan.biayaRows.length + ' catatan'), tile('Biaya semua waktu', rp(totalAll), m.biaya.length + ' catatan')));
   box.appendChild(h('p', { class: 'note' }, 'Menu ini untuk biaya di luar belanja mainan dan bahan produksi, misalnya transport, kemasan, atau pulsa. Belanja mainan dan bahan dicatat di menu Belanja. Gaji dan komisi masuk sendiri dari menu Pengeluaran Karyawan.'));
+  addKids(box, catatanGaji());
   if (!m.biaya.length) {
     box.appendChild(emptyBox('Belum ada biaya', 'Catat ongkos transport, kemasan, atau pengeluaran lain supaya laba bersih akurat.'));
     return box;
@@ -5241,7 +5371,7 @@ function viewBiaya() {
         h('div', { class: 'row-s' }, fmtDate(x.tanggal)),
         jejakBaris('pengeluaran', x.id));
       var right = h('div', { class: 'row-r' }, h('b', null, rp(x.jumlah)));
-      if (canW()) list.appendChild(h('button', { type: 'button', class: 'row', onclick: function () { openBiaya({ edit: x }); } }, main, right));
+      if (bisa('biaya')) list.appendChild(h('button', { type: 'button', class: 'row', onclick: function () { openBiaya({ edit: x }); } }, main, right));
       else list.appendChild(h('div', { class: 'row' }, main, right));
     });
   });
@@ -5320,8 +5450,9 @@ function viewLaporan() {
     { l: 'Laba kotor', v: rp(s.labaKotor), cls: 'sub' },
     { l: 'Gaji karyawan', v: rp(-s.gaji) },
     { l: 'Biaya operasional lain', v: rp(s.gaji - s.biaya) },
-    { l: 'Laba bersih', v: rp(s.labaBersih), cls: 'total' }
-  ]));
+    { l: LB(), v: rp(s.labaBersih), cls: 'total' }
+  ].filter(function (x) { return x.l !== 'Gaji karyawan' || boleh('gaji'); })));
+  addKids(lr, catatanGaji());
   if (s.noHpp > 0) lr.appendChild(alertBox('', '!', s.noHpp + ' pengambilan belum punya HPP, jadi laba terlalu besar. Periksa catatan belanja batch.'));
   box.appendChild(lr);
 
@@ -5357,7 +5488,7 @@ function viewLaporan() {
     { l: 'Gaji karyawan', v: rp(-s.gaji) },
     { l: 'Biaya operasional lain', v: rp(s.gaji - s.biaya) },
     { l: 'Selisih kas', v: rp(s.arusKas), cls: 'total' }
-  ]));
+  ].filter(function (x) { return x.l !== 'Gaji karyawan' || boleh('gaji'); })));
   kas.appendChild(h('div', { class: 'card-sub', style: 'margin-top:10px' }, 'Posisi saat ini: belum disetor warung ' + rp(m.piutang) + ' · di warung ' + m.rencW + ' rencengan (' + fmtNum(m.stokW3 + m.stokW5) + ' pcs, nilai jual ' + rp(m.stokW3 * 3000 + m.stokW5 * 5000) + ') · stok gudang ' + fmtNum(m.gudang3 + m.gudang5) + ' pcs · modal tertahan ' + rp(m.modalStok)));
   box.appendChild(kas);
 
@@ -5419,14 +5550,14 @@ function sheetsFor(s, r) {
     ['Modal barang terjual (HPP)', -s.hppT],
     ['Barang rusak atau hilang', -s.rugi],
     ['Laba kotor', s.labaKotor],
-    ['Gaji karyawan', -s.gaji],
+    ['Gaji karyawan', boleh('gaji') ? -s.gaji : 'tidak ditampilkan'],
     ['Biaya operasional lain', s.gaji - s.biaya],
-    ['LABA BERSIH', s.labaBersih],
+    [LB().toUpperCase(), s.labaBersih],
     [],
     ['ARUS KAS', 'Rupiah'],
     ['Setoran diterima dari warung', s.kasMasuk],
     ['Belanja mainan dan bahan', -s.belanja],
-    ['Gaji karyawan', -s.gaji],
+    ['Gaji karyawan', boleh('gaji') ? -s.gaji : 'tidak ditampilkan'],
     ['Biaya operasional lain', s.gaji - s.biaya],
     ['Selisih kas', s.arusKas],
     [],
@@ -5519,9 +5650,9 @@ function summaryText(s, r) {
     'Bagian warung: ' + rp(-s.bagian),
     'Modal barang terjual: ' + rp(-s.hppT),
     'Barang rusak/hilang: ' + rp(-s.rugi),
-    'Gaji karyawan: ' + rp(-s.gaji),
+    'Gaji karyawan: ' + (boleh('gaji') ? rp(-s.gaji) : 'tidak ditampilkan'),
     'Biaya operasional lain: ' + rp(s.gaji - s.biaya),
-    'LABA BERSIH: ' + rp(s.labaBersih)
+    LB().toUpperCase() + ': ' + rp(s.labaBersih)
   ];
   var pb = perBatch(s);
   if (pb.length) {
@@ -5568,6 +5699,7 @@ function openRincian() {
   var r = periodRange(S.periode, S.today, S.rentang);
   var s = summarize(m, r[0], r[1]);
   var steps = buildBridge(s);
+  steps[steps.length - 1].label = LB();
   var rusakPcs = s.pickups.reduce(function (a, v) { return a + v.rusak; }, 0);
   var kat = {};
   s.biayaRows.forEach(function (b) { kat[b.kategori] = (kat[b.kategori] || 0) + b.jumlah; });
@@ -5581,7 +5713,7 @@ function openRincian() {
     rugi: rusakPcs + ' pcs rusak atau hilang × HPP batch',
     lk: 'Sisa dari penjualan setelah modal mainan',
     biaya: katText || 'Tidak ada biaya operasional di periode ini',
-    lb: 'Untung sebenarnya di periode ini'
+    lb: boleh('gaji') ? 'Untung sebenarnya di periode ini' : 'Gaji karyawan belum dikurangkan'
   };
   openSheet('Perhitungan laba', function (body) {
     body.appendChild(h('div', { class: 'card-sub' }, namaPeriode(S.periode) + ' · ' + rangeLabel(S.periode, r[0], r[1], m.firstDate)));
@@ -5595,7 +5727,7 @@ function openRincian() {
         h('li', null, h('b', null, 'Modal untuk belanja lagi ' + rp(modalKembali)), ' (modal mainan yang terjual dan yang rusak atau hilang). Sisihkan ini supaya stok bisa dibeli ulang.'),
         h('li', null, h('b', null, 'Biaya operasional ' + rp(s.biaya)), '.'),
         s.labaBersih >= 0
-          ? h('li', null, h('b', null, 'Laba bersih ' + rp(s.labaBersih)), ', boleh diambil atau ditambahkan ke modal.')
+          ? h('li', null, h('b', null, LB() + ' ' + rp(s.labaBersih)), boleh('gaji') ? ', boleh diambil atau ditambahkan ke modal.' : '.')
           : h('li', null, h('b', null, 'Kurang ' + rp(-s.labaBersih)), ': hasil penjualan belum cukup menutup modal dan biaya, jadi sebagian modal ikut terpakai.')),
       h('p', { class: 'note', style: 'margin-top:8px' }, 'Kalau harga belanja naik, modal yang disisihkan bisa kurang untuk membeli jumlah yang sama. Bandingkan HPP tiap batch di menu Belanja.')));
     body.appendChild(h('div', { class: 'box' },
@@ -5837,7 +5969,8 @@ function offerTitip(warungId, intro) {
   computeModel();
   var m = S.model, w = m.wMap[warungId];
   if (!w || !canW()) return;
-  var siap = kelasSiap(m), kar = isSales();
+  if (!boleh('titip')) { toast(intro); return; }
+  var siap = kelasSiap(m), kar = isSales() || !boleh('belanja');
   openSheet('Titip rencengan baru?', function (body) {
     body.appendChild(h('p', { class: 'note', style: 'font-size:15px' }, intro + ' '));
     if (siap.length) {
@@ -5857,7 +5990,7 @@ function offerTitip(warungId, intro) {
 /* ===== Form: titip rencengan baru ===== */
 function openTitip(opts) {
   opts = opts || {};
-  if (!canW()) return;
+  if (!bisa('titip') || (opts.edit && !boleh('tukar'))) return;
   computeModel();
   var m = S.model, edit = opts.edit ? (findBy(m.titipan, opts.edit.id) || opts.edit) : null;
   var kar = isSales(), me = aku();
@@ -5877,22 +6010,22 @@ function openTitip(opts) {
 
   if (!m.batches.length || (!ks.length && !edit)) {
     guideSheet('Titip rencengan baru',
-      kar ? 'Belum ada stok untuk dititip. Kabari pemilik atau admin supaya belanja dicatat dulu.'
+      kar || !boleh('belanja') ? 'Belum ada stok untuk dititip. Kabari pemilik atau admin supaya belanja dicatat dulu.'
         : !m.batches.length ? 'Belum ada belanja. Catat belanja dulu; mainan dari belanja itu menjadi stok yang bisa dititipkan.'
         : 'Stok gudang (gabungan semua belanja) kurang dari satu rencengan, yaitu ' + ISI_MIN + ' mainan untuk isi paling sedikit. Catat belanja baru supaya bisa menitip lagi.',
-      kar ? [] : [{ label: 'Catat belanja', primary: true, run: function () { openHpp(); } }]);
+      kar || !boleh('belanja') ? [] : [{ label: 'Catat belanja', primary: true, run: function () { openHpp(); } }]);
     return;
   }
   if (kar && !choices.length) {
-    guideSheet('Titip rencengan baru', 'Tidak ada warung kosong yang bisa dititipi. Tambah warung baru kalau kamu menemukan yang lain.',
-      [{ label: 'Tambah warung baru', primary: true, run: function () { openWarung(null, { onSaved: function (id) { openTitip({ warungId: id }); } }); } }]);
+    guideSheet('Titip rencengan baru', 'Tidak ada warung kosong yang bisa dititipi.' + (boleh('warung') ? ' Tambah warung baru kalau kamu menemukan yang lain.' : ''),
+      !boleh('warung') ? [] : [{ label: 'Tambah warung baru', primary: true, run: function () { openWarung(null, { onSaved: function (id) { openTitip({ warungId: id }); } }); } }]);
     return;
   }
   if (!choices.length) {
-    var acts = [{ label: 'Tambah warung baru', primary: true, run: function () { openWarung(null, { onSaved: function (id) { openTitip({ warungId: id }); } }); } }];
-    if (m.aktif.length) acts.unshift({ label: 'Ambil rencengan lama', run: function () { openAmbil(); } });
+    var acts = !boleh('warung') ? [] : [{ label: 'Tambah warung baru', primary: true, run: function () { openWarung(null, { onSaved: function (id) { openTitip({ warungId: id }); } }); } }];
+    if (m.aktif.length && boleh('tukar')) acts.unshift({ label: 'Ambil rencengan lama', run: function () { openAmbil(); } });
     guideSheet('Titip rencengan baru',
-      m.warung.length ? 'Semua warung masih punya rencengan yang belum diambil. Ambil dulu rencengan lama di warung itu, baru titip yang baru. Atau tambah warung baru.'
+      m.warung.length ? 'Semua warung masih punya rencengan yang belum diambil. Ambil dulu rencengan lama di warung itu, baru titip yang baru.' + (boleh('warung') ? ' Atau tambah warung baru.' : '')
         : 'Belum ada warung. Tambahkan warung tempat kamu menitip dulu.', acts);
     return;
   }
@@ -5997,9 +6130,9 @@ function openTitip(opts) {
     }
     markBad(f.renc, false);
     f.info.appendChild(h('b', null, c.renc + ' rencengan isi ' + isi + ' = ' + fmtNum(c.pcs) + ' pcs'));
-    f.info.appendChild(document.createTextNode(kar ? '. Mainan diambil dari belanja tertua dulu.'
+    f.info.appendChild(document.createTextNode(!lihatUang() ? '. Mainan diambil dari belanja tertua dulu.'
       : (c.al.length > 1 ? '. Rencengan gabungan dari ' + c.al.length + ' belanja' : '. Dari satu belanja') + ', HPP rata-rata ' + rp(c.hppRata) + ' per pcs. Kalau laku semua, omzet ' + rp(c.jual) + '.'));
-    if (!kar) {
+    if (lihatUang()) {
       c.al.forEach(function (a) {
         var b = m.bMap[a.b];
         f.rinci.appendChild(h('div', null, h('span', null, b ? b.label : '(batch dihapus)'), h('span', null, fmtNum(a.pcs) + ' pcs × ' + rp(b ? b.perPcs : 0))));
@@ -6022,11 +6155,11 @@ function openTitip(opts) {
   drawIsi();
   openSheet(edit ? 'Ubah titipan' : 'Titip rencengan baru', function (body, api) {
     api.onClose(function () { if (lokT) lokT.berhenti(); });
-    body.appendChild(h('div', { class: 'note' }, edit ? 'Ubah rencengan yang sedang ada di warung.' : kar ? 'Rencengan baru yang kamu tinggal di warung.' : 'Rencengan baru yang kamu tinggal di warung. Laba dihitung nanti saat rencengannya diambil.'));
+    body.appendChild(h('div', { class: 'note' }, edit ? 'Ubah rencengan yang sedang ada di warung.' : !lihatUang() ? 'Rencengan baru yang kamu tinggal di warung.' : 'Rencengan baru yang kamu tinggal di warung. Laba dihitung nanti saat rencengannya diambil.'));
     body.appendChild(fieldEl('Tanggal titip', f.tgl));
     var warField = fieldEl('Warung', f.war);
     warField.appendChild(f.warHint);
-    if (!edit) warField.appendChild(h('div', null, addWar));
+    if (!edit && boleh('warung')) warField.appendChild(h('div', null, addWar));
     body.appendChild(warField);
     body.appendChild(tgtHost);
     body.appendChild(h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Untuk mainan harga'), kelasHost));
@@ -6035,7 +6168,7 @@ function openTitip(opts) {
     rf.appendChild(f.stokHint);
     body.appendChild(rf);
     body.appendChild(f.info);
-    if (!kar) body.appendChild(f.rinci);
+    if (lihatUang()) body.appendChild(f.rinci);
     body.appendChild(fieldEl('Catatan', f.catatan));
     refresh();
   }, function (foot, api) {
@@ -6094,7 +6227,7 @@ function peringatanStok(id, doc) {
 /* ===== Form: ambil rencengan lama ===== */
 function openAmbil(opts) {
   opts = opts || {};
-  if (!canW() || !bolehTukar()) return;
+  if (!bisa('tukar') || !bolehTukar()) return;
   computeModel();
   var m = S.model, kar = isSales();
   if (kar) opts = { id: opts.id, warungId: opts.warungId }; // sales tidak mengubah penukaran yang sudah tersimpan
@@ -6187,8 +6320,8 @@ function openAmbil(opts) {
     f.info.appendChild(h('p', { class: 'note' },
       'Dititip ' + fmtDate(t.tanggalTitip) + (t.hari > 0 ? ' (' + t.hari + ' hari lalu)' : ' (hari ini)') + ' · ' + rencLabel(t) + ' = ' + fmtNum(t.pcs) + ' pcs. ' +
       (t.campur
-        ? 'Rencengan gabungan: ' + t.lapis.map(function (s) { return (s.batch ? 'Batch ' + s.batch.nomor : 'batch dihapus') + ' ' + fmtNum(s.pcs) + ' pcs (HPP ' + rp(s.h) + ')'; }).join(' + ') + '; HPP rata-rata ' + rp(t.h) + ' per pcs. '
-        : 'HPP ' + rp(t.h) + ' per pcs. ') +
+        ? 'Rencengan gabungan: ' + t.lapis.map(function (s) { return (s.batch ? 'Batch ' + s.batch.nomor : 'batch dihapus') + ' ' + fmtNum(s.pcs) + ' pcs' + (lihatUang() ? ' (HPP ' + rp(s.h) + ')' : ''); }).join(' + ') + (lihatUang() ? '; HPP rata-rata ' + rp(t.h) + ' per pcs. ' : '. ')
+        : lihatUang() ? 'HPP ' + rp(t.h) + ' per pcs. ' : '') +
       'Bagian warung ' + rp(feeFor(m.wMap[t.warungId], t.kelas)) + ' per mainan terjual.'));
     if (!edit) f.info.appendChild(h('button', { type: 'button', class: 'btn ghost sm', style: 'margin-top:4px', onclick: function () { openTitip({ edit: t }); } }, 'Ubah titipan ini'));
   }
@@ -6222,7 +6355,7 @@ function openAmbil(opts) {
     sumBox.appendChild(h('div', null, h('span', null, 'Omzet'), h('span', null, rp(c.omzet))));
     sumBox.appendChild(h('div', null, h('span', null, 'Bagian warung'), h('span', null, rp(-c.bagian))));
     sumBox.appendChild(h('div', { class: 'big' }, h('span', null, 'Warung harus setor'), h('span', null, rp(c.pend))));
-    labaHint.textContent = kar || f.sisa.value === '' ? '' : 'Laba kotor rencengan ini ' + rp(c.laba) + ' (setelah modal ' + rp(c.hppT + c.rugi) + ' dari ' + t.batchLabel + '). Belum dikurangi biaya operasional.';
+    labaHint.textContent = !lihatUang() || f.sisa.value === '' ? '' : 'Laba kotor rencengan ini ' + rp(c.laba) + ' (setelah modal ' + rp(c.hppT + c.rugi) + ' dari ' + t.batchLabel + '). Belum dikurangi biaya operasional.';
     var v = f.setoran.value === '' ? null : ni(f.setoran);
     if (v === null) diff.textContent = 'Isi uang yang benar-benar kamu terima dari warung.';
     else if (c.pend - v > 0) diff.textContent = 'Kurang ' + rp(c.pend - v) + '. Dicatat sebagai uang yang belum disetor warung.';
@@ -6334,7 +6467,7 @@ function openAmbil(opts) {
       var done = busy(save);
       persist('titipan', t.id, data).then(function () {
         closeSheet();
-        var hasil = 'Terjual ' + c.tj + ' pcs, ' + (kar ? 'setoran ' + rp(ni(f.setoran)) : 'omzet ' + rp(c.omzet) + ', laba kotor ' + rp(c.laba)) + '.' + (!edit && tgt ? ' Target selesai.' : '');
+        var hasil = 'Terjual ' + c.tj + ' pcs, ' + (kar ? 'setoran ' + rp(ni(f.setoran)) : 'omzet ' + rp(c.omzet) + (lihatUang() ? ', laba kotor ' + rp(c.laba) : '')) + '.' + (!edit && tgt ? ' Target selesai.' : '');
         if (edit) toast('Pengambilan diperbarui. ' + hasil);
         else offerTitip(t.warungId, 'Rencengan di ' + t.warungNama + ' sudah dicatat. ' + hasil);
       }, function (e) { done(); writeFail(api, e); });
@@ -6346,7 +6479,7 @@ function openAmbil(opts) {
 /* ===== Form: belanja = batch baru ===== */
 function openHpp(opts) {
   opts = opts || {};
-  if (!canW() || isSales()) return;
+  if (!bisa('belanja') || isSales()) return;
   computeModel();
   var m = S.model, edit = opts.edit ? (m.bMap[opts.edit.id] || opts.edit) : null;
   var kelas = edit ? edit.kelas : 3000;
@@ -6436,7 +6569,7 @@ function openHpp(opts) {
 /* ===== Form: biaya ===== */
 function openBiaya(opts) {
   opts = opts || {};
-  if (!canW() || isSales()) return;
+  if (!bisa('biaya') || isSales()) return;
   var edit = opts.edit || null;
   if (edit && biayaGaji(edit)) {
     guideSheet(edit.ket || 'Gaji karyawan', 'Biaya ' + rp(edit.jumlah) + ' ini tercatat otomatis saat gajinya ditandai dibayar, jadi tidak diubah dari sini. Kalau keliru, Owner bisa membatalkan pembayarannya di menu Pengeluaran Karyawan.', [{ label: 'Buka Pengeluaran Karyawan', primary: true, run: function () { closeSheet(); S.gj.bulan = String(edit.raw.gaji || '').slice(-7); goTab('gaji'); } }]);
@@ -6476,7 +6609,7 @@ function openBiaya(opts) {
 /* ===== Form: warung ===== */
 function openWarung(w, opts) {
   opts = opts || {};
-  if (!canW()) return;
+  if (!bisa('warung')) return;
   var m = S.model;
   var edit = w || null;
   var kar = isSales(), me = aku();
@@ -6522,7 +6655,7 @@ function openWarung(w, opts) {
     body.appendChild(fieldEl('Alamat', f.alamat));
     body.appendChild(fieldEl('Kontak', f.kontak));
     if (edit && !kar) body.appendChild(h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Status'), statusHost,
-      edit.oleh && adaGaji() ? h('div', { class: 'hint' }, 'Toko ini milik ' + namaPelaku(edit.oleh) + '. Kalau berhenti menitip, target toko barunya bertambah 1.') : null));
+      edit.oleh && adaGaji() ? h('div', { class: 'hint' }, 'Toko ini milik ' + namaPelaku(edit.oleh) + '. Kalau berhenti menitip, target toko baru berikutnya bertambah 1. Target yang sedang berjalan tetap.') : null));
     body.appendChild(fieldEl('Catatan', f.catatan));
     if (edit) { var jt = jejakBaris('warung', edit.id, 'note'); if (jt) body.appendChild(jt); }
   }, function (foot, api) {
@@ -6598,6 +6731,21 @@ function openSales(k, peranBaru) {
     statusHost.appendChild(seg([{ key: 'ya', label: 'Aktif' }, { key: 'tidak', label: 'Nonaktif' }], aktif ? 'ya' : 'tidak', function (v) { aktif = v === 'ya'; drawStatus(); }, 'Status ' + sebut));
   }
   drawStatus();
+  // Akses: yang dicentang boleh. Hanya yang dimatikan yang disimpan.
+  var daftarA = adm ? AKSES_ADMIN : staf ? [] : AKSES_SALES, mati = {}, aksesHost = h('div', { class: 'list pilihwarung' });
+  daftarA.forEach(function (a) { if (edit && edit.akses && edit.akses[a.k] !== undefined && edit.akses[a.k] !== true) mati[a.k] = false; });
+  var matiAwal = JSON.stringify(susunMati());
+  function susunMati() { var o = {}; daftarA.forEach(function (a) { if (mati[a.k] === false) o[a.k] = false; }); return o; }
+  function gambarAkses() {
+    aksesHost.textContent = '';
+    daftarA.forEach(function (a) {
+      var id = uid('ak'), induk = !a.butuh || aksesAktif(daftarA, mati, a.butuh), cb = h('input', { type: 'checkbox', id: id, disabled: !induk });
+      cb.checked = aksesAktif(daftarA, mati, a.k);
+      cb.addEventListener('change', function () { if (cb.checked) delete mati[a.k]; else mati[a.k] = false; gambarAkses(); var el = document.getElementById(aksesHost.querySelectorAll('input')[daftarA.indexOf(a)].id); if (el) el.focus(); });
+      aksesHost.appendChild(h('label', { class: 'row' + (induk ? '' : ' redup'), for: id, style: a.butuh ? 'padding-left:22px' : null }, cb, h('div', { class: 'row-main' }, h('div', { class: 'row-t' }, a.t), a.s ? h('div', { class: 'row-s' }, a.s) : null)));
+    });
+  }
+  gambarAkses();
   var terhubung = !!(L.status && L.status());
   openSheet((edit ? 'Ubah ' : 'Tambah ') + sebut, function (body) {
     body.appendChild(fieldEl('Nama', f.nama));
@@ -6608,9 +6756,13 @@ function openSales(k, peranBaru) {
     } else if (sls) {
       body.appendChild(fieldEl('Komisi per toko baru', moneyWrap(f.komisi), 'Didapat sekali untuk tiap toko, saat toko itu menerima rencengan pertama. Kalau diubah, berlaku untuk toko yang didaftarkan atau ditetapkan sesudahnya.', f.komisi));
       body.appendChild(h('div', { class: 'grid2' }, fieldEl('Target toko baru', f.target), fieldEl('Bonus target', moneyWrap(f.bonus), null, f.bonus)));
-      body.appendChild(h('div', { class: 'hint' }, 'Bonus didapat tiap targetnya tercapai, lalu hitungan mulai lagi dari 0. Kalau target atau bonus diubah, semua bulan yang belum dibayar ikut dihitung ulang. Bayar dulu bulan yang sudah lewat.'));
-    } else body.appendChild(h('p', { class: 'note' }, 'Admin melihat semua angka, termasuk laba, dan boleh mencatat belanja, biaya, serta menukar rencengan. Admin tidak bisa mengelola karyawan atau kode. Setiap perubahan yang ia simpan tercatat atas namanya.'));
+      body.appendChild(h('div', { class: 'hint' }, 'Bonus didapat tiap targetnya tercapai, lalu hitungan mulai lagi dari 0. Toko yang berhenti menambah target berikutnya, bukan yang sedang berjalan. Kalau target atau bonus diubah, semua bulan yang belum dibayar ikut dihitung ulang. Bayar dulu bulan yang sudah lewat.'));
+    } else body.appendChild(h('p', { class: 'note' }, 'Setiap perubahan yang disimpan admin tercatat atas namanya.'));
     if (!edit && adaGaji()) body.appendChild(fieldEl('Gaji tetap per bulan', moneyWrap(f.tetap), 'Berlaku mulai ' + gjNamaBulan(S.today.slice(0, 7)) + ' (atau bulan mulai bekerjanya, kalau belum mulai) sampai diubah lagi. Bisa diisi nanti di menu Pengeluaran Karyawan.', f.tetap));
+    if (!staf) body.appendChild(h('div', { class: 'field', role: 'group', 'aria-label': 'Akses ' + sebut }, h('span', { class: 'lbl' }, 'Akses'),
+      adaAkses() ? [h('div', { class: 'hint' }, 'Hilangkan centang untuk mematikan. ' + (adm ? 'Admin tidak pernah bisa mengatur karyawan, kode, tarif komisi, target, bonus, atau akses.' : 'Sales tidak pernah bisa melihat modal, biaya, laba, atau gaji orang lain.')), aksesHost,
+        edit ? h('div', { class: 'hint' }, 'Berlaku di HP-nya dalam beberapa detik. Kalau HP-nya sedang tanpa sinyal, data lama di sana baru terhapus saat tersambung lagi.') : null]
+        : h('div', { class: 'hint' }, terhubung ? 'Bisa diatur setelah skrip v19 ditempel di Google Sheet.' : 'Bisa diatur setelah HP ini tersambung ke Google Sheet.')));
     if (!edit && staf) return;
     if (!edit) { body.appendChild(h('p', { class: 'note' }, 'Setelah disimpan, kode pasang untuk ' + sebut + ' ini muncul di layar berikutnya.')); return; }
     body.appendChild(h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Status'), statusHost, h('div', { class: 'hint' }, (staf ? '' : Sebut + ' nonaktif langsung tidak bisa masuk lagi. ') + 'Gaji tetapnya berhenti mulai bulan berikutnya.')));
@@ -6658,6 +6810,7 @@ function openSales(k, peranBaru) {
       delete base.id;
       var data = Object.assign(base, { nama: nm, komisi: sls ? ni(f.komisi) : 0, aktif: aktif });
       if (f.mulai.value) data.mulaiKerja = f.mulai.value; else delete data.mulaiKerja;
+      if (adaAkses() && JSON.stringify(susunMati()) !== matiAwal) { data.akses = susunMati(); data.aturAkses = true; }
       if (adm) data.peran = 'admin';
       if (staf) { data.peran = 'staf'; data.tugas = f.tugas.value.trim(); }
       if (sls) { data.targetToko = ni(f.target); data.bonusTarget = ni(f.bonus); }
@@ -6743,7 +6896,7 @@ function renderNav() {
   tabsAktif().forEach(function (t) {
     if (lain.indexOf(t) >= 0) return;
     var ic = sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: t.icon }));
-    var jml = t.key !== 'target' || !adaTarget() ? 0 : isSales() ? targetHari(S.target, meId(), S.today, S.today).filter(function (x) { return x.st === 'buka'; }).length : S.target.perlu.length;
+    var jml = t.key !== 'target' || !adaTarget() ? 0 : isSales() ? targetHari(S.target, meId(), S.today, S.today).filter(function (x) { return x.st === 'buka'; }).length : boleh('target') ? S.target.perlu.length : 0;
     if (t.key === 'beranda') { var ig = ingatGaji(); jml = ig ? ig.n : 0; }
     nav.appendChild(h('button', { type: 'button', 'aria-current': t.key === S.tab ? 'page' : null, onclick: function () { goTab(t.key); } }, ic, h('span', null, t.label), jml > 0 ? h('span', { class: 'jml', 'aria-label': jml + (isSales() ? ' target belum selesai' : t.key === 'beranda' ? ' pengingat gaji' : ' warung perlu dijadwalkan ulang') }, jml > 99 ? '99+' : String(jml)) : null));
   });
@@ -6774,6 +6927,9 @@ function renderSync() {
 
 var VIEWS = { beranda: viewBeranda, kunjungan: viewKunjungan, warung: viewWarung, belanja: viewBelanja, biaya: viewBiaya, laporan: viewLaporan, log: viewLog, target: viewTarget, karyawan: viewKaryawan, pengaturan: viewPengaturan, gaji: viewGaji, pendapatan: viewPendapatan };
 function render() {
+  var ak = JSON.stringify((aku() || {}).akses || null);
+  if (S.akses !== undefined && S.akses !== ak) closeSheet();
+  S.akses = ak;
   computeModel();
   // HP sales hanya punya menu Target, Warung, dan Pendapatan; alamat menu lain diarahkan ke menu pertamanya
   if (!tabsAktif().some(function (t) { return t.key === S.tab; })) S.tab = tabsAktif()[0].key;
